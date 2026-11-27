@@ -30,3 +30,6 @@ dbt_packages/
 # commit once before this line existed.
 CLAUDE.md
 WORKLOG.md
+
+# Local virtualenvs
+.venv/

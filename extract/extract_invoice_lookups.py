@@ -82,8 +82,55 @@ CANDIDATES_SQL = text(
 )
 
 
+# The same selection over the BigQuery layout: the latest delinquency batch is
+# rebuilt from the manifest, and payload is the canonical JSON text.
+CANDIDATES_BIGQUERY_SQL = """
+    with latest_manifest as (
+        select payload_hash
+        from `{raw}.batches`
+        where entity = 'delinquency'
+        qualify _extracted_at = max(_extracted_at) over ()
+    ), latest_delinquency as (
+        select json_value(p.payload, '$.codigo_boleto') as codigo_boleto
+        from latest_manifest m
+        join `{raw}.payloads` p on p.entity = 'delinquency' and p.payload_hash = m.payload_hash
+    )
+    select f.codigo_boleto, f.nosso_numero
+    from `{analytics}.fact_invoices_base` f
+    where f.codigo_situacao_boleto = '2'
+      and f.nosso_numero is not null
+      and not exists (select 1 from latest_delinquency d where d.codigo_boleto = f.codigo_boleto)
+    order by f.codigo_boleto
+"""
+ANALYTICS_DATASET = "analytics"
+
+
+def _find_candidates_bigquery() -> dict[str, str]:
+    # Imported here so a PostgreSQL-only run never needs the Google library.
+    from google.api_core.exceptions import NotFound
+
+    from infra.bq_raw_writer import dataset_id, get_bigquery_client
+
+    client = get_bigquery_client()
+    analytics = f"{client.project}.{ANALYTICS_DATASET}"
+    try:
+        client.get_table(f"{analytics}.fact_invoices_base")
+    except NotFound:
+        logger.info(f"{analytics}.fact_invoices_base does not exist yet; nothing to reconcile.")
+        return {}
+    sql = CANDIDATES_BIGQUERY_SQL.format(raw=dataset_id(), analytics=analytics)
+    rows = client.query(sql).result()
+    return {str(row["nosso_numero"]): str(row["codigo_boleto"]) for row in rows}
+
+
 def find_candidates() -> dict[str, str]:
-    """Returns {nosso_numero: codigo_boleto} for every invoice to re-read."""
+    """Returns {nosso_numero: codigo_boleto} for every invoice to re-read.
+
+    Read from the warehouse dbt builds (config.warehouse()): the fact lives in
+    one place at a time.
+    """
+    if config.warehouse() == "bigquery":
+        return _find_candidates_bigquery()
     with get_db_engine().connect() as conn:
         if conn.execute(text("select to_regclass('analytics.fact_invoices_base')")).scalar() is None:
             logger.info("analytics.fact_invoices_base does not exist yet; nothing to reconcile.")

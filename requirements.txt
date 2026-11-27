@@ -9,5 +9,7 @@ certifi==2025.6.15
 charset-normalizer==3.4.3
 idna==3.10
 urllib3==2.5.0
-prefect==3.7.7
 dbt-postgres==1.11.0
+dbt-core==1.12.0
+dbt-bigquery==1.11.3
+google-cloud-bigquery==3.47.0

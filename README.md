@@ -8,7 +8,7 @@
 ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-ORM-D71F00?logo=sqlalchemy&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)
-![Prefect](https://img.shields.io/badge/Prefect-orchestration-024DFD?logo=prefect&logoColor=white)
+![Cloud Run](https://img.shields.io/badge/Cloud_Run-jobs-4285F4?logo=googlecloud&logoColor=white)
 ![Power BI](https://img.shields.io/badge/Power_BI-dashboards-F2C811?logo=powerbi&logoColor=black)
 
 This repository contains the implementation of an ELT data pipeline (SGA API Pipeline): Python lands the SGA API in PostgreSQL, dbt builds the warehouse from what landed, and Power BI reads the result. Every transformation is versioned SQL, and every guarantee the warehouse depends on is a test that runs against real rows every night.
@@ -51,17 +51,16 @@ flowchart LR
     MART --> ANA --> BI
 
     subgraph Ops["Orchestration & Observability"]
-        PF["Prefect flow<br/>daily cron 03:00"]
+        PF["Cloud Run Job<br/>Cloud Scheduler 03:00"]
         AL["Discord alert<br/>on failure"]
-        FR["Freshness check<br/>06:00, outside Prefect"]
+        FR["healthchecks.io<br/>dead-man's switch"]
         CI["GitHub Actions<br/>pytest + dbt on push"]
     end
 
     PF -. orchestrates .-> Extract
     PF -. orchestrates .-> DBT
     PF -. on failure .-> AL
-    FR -. reads .-> ANA
-    FR -. alerts if stale .-> AL
+    PF -. pings start/success/fail .-> FR
 ```
 
 The raw layer is append-only and never rewritten, so every model can be rebuilt
@@ -105,12 +104,13 @@ sga-api-pipeline/
 ├── infra/              # Connections, config, logging, retry, alerts, raw writer,
 │                       # dbt runner, freshness check
 ├── logs/               # Application and pipeline execution logs
-├── orchestrators/      # Prefect flow and scheduling scripts
+├── orchestrators/      # The nightly runner (python -m orchestrators.run_pipeline)
 ├── scripts/            # Verified warehouse backup, outside the daily flow
 ├── sql/                # DDL for the raw schema (ddl/) and one-off migrations
 ├── static/             # Architecture diagrams
 ├── tests/              # Unit tests (pytest)
-├── Dockerfile          # Pipeline application image
+├── deploy/gcp/         # Provisioning scripts for Google Cloud (pt-BR guide)
+├── Dockerfile          # Cloud Run Job image
 └── docker-compose.yml  # Disposable PostgreSQL for local development
 ```
 
@@ -274,9 +274,9 @@ Documented rather than glossed over, since they shape how the model should be qu
 
 **Infrastructure (`/infra`):** Manages the database connection pool (a single cached engine with `pool_pre_ping`), API authentication, environment configuration, structured logging (one log file per day), a reusable retry decorator, and failure alerting.
 
-**Orchestration (`/orchestrators`):** The flow is `extract → dbt build`, run daily by Prefect. dbt runs *inside* the flow on purpose: while it ran on demand, three days of drift collapsed fifty-nine SCD2 transitions into a single date, and a warehouse written last night compared against one written last week measures the schedule rather than the models. A failing dbt node — a test included — stops the flow rather than letting it report success.
+**Orchestration (`/orchestrators`):** The run is `extract → dbt build`, plain Python started daily by Cloud Scheduler as a Cloud Run Job. Each extraction runs isolated with one retry after ten minutes; dbt runs only when every extraction landed; the whole run has a 6h timeout. dbt runs *inside* the run on purpose: while it ran on demand, three days of drift collapsed fifty-nine SCD2 transitions into a single date, and a warehouse written last night compared against one written last week measures the schedule rather than the models. A failing dbt node — a test included — stops the run rather than letting it report success. A per-step summary (status, attempts, duration) closes every run.
 
-On failure, an `on_failure` hook posts a formatted message to a Discord webhook — timestamps converted to America/Sao_Paulo, maintainer mentioned to trigger a mobile push — so unattended runs never fail silently. What that hook cannot cover is the flow never starting, which is why `infra/freshness.py` runs from the Windows Task Scheduler instead: an orchestrator cannot be the watchdog for its own death.
+On the final failure — never on an attempt a retry recovers — the runner posts one formatted message to a Discord webhook (PII redacted, timestamps in America/Sao_Paulo, maintainer mentioned to trigger a mobile push) and exits non-zero. What the run cannot report is its own absence, so `infra/healthcheck.py` pings an external dead-man's switch (`HEALTHCHECK_URL`, healthchecks.io protocol) at start, success and failure: when no ping arrives, the monitor alerts. An orchestrator cannot be the watchdog for its own death.
 
 ---
 
@@ -369,7 +369,7 @@ Two rules the models must not break:
 ### Running
 
 The daily run needs no command — `infra/dbt_runner.py` invokes dbt from inside
-the Prefect flow and raises on any failing node.
+the nightly run and raises on any failing node.
 
 To run it by hand, note that dbt does not load `.env` itself: `profiles.yml`
 reads the credentials through `env_var`, so export them first.
@@ -513,13 +513,19 @@ keep restorable.
 
 ## Scheduling
 
-The pipeline runs unattended as a daily Prefect flow. `orchestrators/serve.py` registers a cron schedule (03:00, `America/Sao_Paulo`) and serves the deployment:
+The pipeline runs unattended on Google Cloud: Cloud Scheduler starts the Cloud
+Run Job `sga-pipeline` at 03:00 (`America/Sao_Paulo`), which runs the image's
+command once and exits:
 
 ```bash
-python -m orchestrators.serve
+python -m orchestrators.run_pipeline   # the same command, by hand, from the repo root
 ```
 
-This process must stay alive to fire the schedule. In production it runs as a Windows service (via NSSM), so it survives reboots and no terminal needs to stay open. Optionally, `prefect server start` exposes a local UI at `http://localhost:4200` for run history and monitoring.
+Provisioning (APIs, service accounts, BigQuery datasets, secrets, image, job and
+schedule) is scripted and idempotent — see [`deploy/gcp/README.md`](deploy/gcp/README.md).
+Run settings come from the environment: `EXTRACTION_RETRIES` (1),
+`EXTRACTION_RETRY_DELAY_SECONDS` (600), `RUN_TIMEOUT_SECONDS` (21600),
+`HEALTHCHECK_URL`, and `LOG_TO_FILE=false` / `LOG_FORMAT=json` in the container.
 
 ---
 

@@ -3,9 +3,30 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 data/
 logs/
 .env
+.env.*
 **/*.md
+
+# dbt build artifacts: the image builds its own at run time, under /tmp.
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+
+# Local tooling and notes, never part of the job.
+.claude*
+.swarm/
+.agents/
+.vscode/
+deploy/
+tests/
+static/
+
+# Data dumps can carry personal data; versioned SQL stays.
+**/*.sql
+!sql/**/*.sql
+!dbt/**/*.sql

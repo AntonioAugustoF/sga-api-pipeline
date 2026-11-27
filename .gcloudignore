@@ -1,0 +1,33 @@
+# What `gcloud builds submit` uploads to Cloud Build. Without this file gcloud
+# falls back to .gitignore, which does not exclude .venv or local tooling.
+# Keep it in step with .dockerignore: secrets and local state never leave the
+# machine, even into the build context.
+.gcloudignore
+.git
+.github
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+data/
+logs/
+.env
+.env.*
+!.env.example
+*.md
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+.claude*
+.swarm/
+.agents/
+.vscode/
+deploy/
+tests/
+static/
+# Data dumps can carry personal data.
+*.sql
+!sql/**/*.sql
+!dbt/**/*.sql

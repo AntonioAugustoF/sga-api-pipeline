@@ -1,4 +1,5 @@
 import glob
+import json
 import logging
 import os
 import sys
@@ -27,13 +28,55 @@ def _running_under_pytest() -> bool:
     return "pytest" in sys.modules
 
 
+_FALSE_VALUES = frozenset({"false", "0", "no", "off"})
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    """Reads a boolean environment variable; anything but an explicit false is true."""
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() not in _FALSE_VALUES
+
+
+def _file_logging_enabled() -> bool:
+    """False when LOG_TO_FILE says so.
+
+    In a container stdout is the log — Cloud Run ships it to Cloud Logging — and
+    the filesystem is ephemeral, so a daily file there is written and thrown away
+    with the instance. Defaults to true so a local run keeps its daily file.
+    """
+    return _env_flag("LOG_TO_FILE", default=True)
+
+
+class _CloudLoggingFormatter(logging.Formatter):
+    """One JSON object per line, in the shape Cloud Logging parses.
+
+    Without it Cloud Logging cannot tell an ERROR from an INFO line, and a
+    log-based alert or a severity filter has nothing to match on.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        entry = {
+            "severity": record.levelname,
+            "message": record.getMessage(),
+            "logger": record.name,
+        }
+        if record.exc_info:
+            entry["message"] += "\n" + self.formatException(record.exc_info)
+        return json.dumps(entry, ensure_ascii=False)
+
+
 def get_logger(name: str) -> logging.Logger:
     """Returns a configured logger that writes to console and to a daily log file.
 
     Uses one file per calendar day (append-only, never renamed) instead of an
-    in-place rotating file: Prefect runs each flow in its own subprocess, and
-    Windows refuses to rename a log file another process still has open —
-    which TimedRotatingFileHandler's rollover-via-rename hit on every write.
+    in-place rotating file: Windows refuses to rename a log file another process
+    still has open — which TimedRotatingFileHandler's rollover-via-rename hit on
+    every write when each run lived in its own subprocess.
+
+    LOG_TO_FILE=false drops the file handler (containers); LOG_FORMAT=json
+    writes the console as structured lines to stdout for Cloud Logging.
     """
 
     logger = logging.getLogger(name)
@@ -48,8 +91,16 @@ def get_logger(name: str) -> logging.Logger:
         datefmt="%Y-%m-%d %H:%M:%S"
     )
 
-    console_handler = logging.StreamHandler()
-    console_handler.setFormatter(formatter)
+    if os.getenv("LOG_FORMAT", "").strip().lower() == "json":
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setFormatter(_CloudLoggingFormatter())
+        # Importing dbt attaches a plain handler to the root logger, so every
+        # line would also reach Cloud Logging a second time, unstructured, on
+        # stderr — where it reads as an error.
+        logger.propagate = False
+    else:
+        console_handler = logging.StreamHandler()
+        console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
 
     # The suite exercises failure paths on purpose, so its ERROR lines used to land
@@ -57,7 +108,7 @@ def get_logger(name: str) -> logging.Logger:
     # errors already cost time twice while investigating a run that had none.
     # Returning early also keeps _prune_old_logs from deleting production logs
     # merely because a module was imported by a test.
-    if _running_under_pytest():
+    if _running_under_pytest() or not _file_logging_enabled():
         return logger
 
     # File handler: one file per day, opened in append mode. Multiple processes

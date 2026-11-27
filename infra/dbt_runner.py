@@ -12,6 +12,7 @@ result: success, and the list of nodes that failed. A subprocess would give an
 exit code and a wall of text to parse.
 """
 
+import os
 from pathlib import Path
 
 from dbt.cli.main import dbtRunner
@@ -21,6 +22,18 @@ from infra.logger import get_logger
 logger = get_logger(__name__)
 
 DBT_DIR = Path(__file__).resolve().parent.parent / "dbt"
+
+
+def _dbt_dirs() -> tuple[str, str]:
+    """Project and profiles directories, overridable by dbt's own env vars.
+
+    The explicit --profiles-dir flag would otherwise shadow DBT_PROFILES_DIR,
+    and the container needs to point dbt at a profile outside the repo layout
+    without a code change. Both default to the repo's dbt/ folder.
+    """
+    project_dir = os.getenv("DBT_PROJECT_DIR") or str(DBT_DIR)
+    profiles_dir = os.getenv("DBT_PROFILES_DIR") or project_dir
+    return project_dir, profiles_dir
 
 
 class DbtBuildError(RuntimeError):
@@ -43,11 +56,12 @@ def run_dbt_build() -> None:
     """
     logger.info("Running dbt build...")
 
+    project_dir, profiles_dir = _dbt_dirs()
     result = dbtRunner().invoke(
         [
             "build",
-            "--project-dir", str(DBT_DIR),
-            "--profiles-dir", str(DBT_DIR),
+            "--project-dir", project_dir,
+            "--profiles-dir", profiles_dir,
         ]
     )
 

@@ -51,7 +51,7 @@ def _redact_pii(message: str) -> str:
     return message
 
 
-def _format_local(ts) -> tuple[str, str]:
+def _format_local(ts: datetime | str | None) -> tuple[str, str]:
     """Converts a UTC timestamp to local time, returning (date, time) strings."""
     if ts is None:
         return "-", "-"
@@ -87,15 +87,21 @@ def _send_to_discord(content: str, description: str) -> None:
         logger.error(f"Could not send {description} to Discord: {e}")
 
 
-def send_failure_alert(flow, flow_run, state) -> None:
-    """Prefect on_failure hook: posts a formatted failure message to Discord."""
-    data, hora = _format_local(getattr(state, "timestamp", None))
-    message = _redact_pii(getattr(state, "message", None) or "Sem detalhes.")
+def send_failure_alert(reason: str, run_name: str, failed_at: datetime | None = None) -> None:
+    """Posts a formatted failure message to Discord.
+
+    Called once per run, by the runner, with the final outcome only: an attempt
+    that a retry later recovers must not page anyone. The reason is redacted
+    before it leaves the process, because database and API errors can quote
+    personal data verbatim.
+    """
+    data, hora = _format_local(failed_at or datetime.now(LOCAL_TZ))
+    message = _redact_pii(reason or "Sem detalhes.")
 
     content = (
         f"{_mention_prefix()}"
         "**❌ O pipeline diário falhou**\n\n"
-        f"**Execução:** {flow_run.name}\n"
+        f"**Execução:** {run_name}\n"
         f"**Data:** {data}\n"
         f"**Hora:** {hora}\n"
         f"**Motivo:** {message}"
@@ -159,8 +165,8 @@ def send_staleness_alert(stale_tables: dict[str, float | None], max_age_hours: f
         "**🕒 O data warehouse está desatualizado**\n\n"
         f"{listed}\n\n"
         f"Limite esperado: {max_age_hours:.0f}h desde a última escrita.\n"
-        "O pipeline pode não ter sido executado. Verifique se o agendamento do Prefect "
-        "está ativo e se o deployment está READY."
+        "O pipeline pode não ter sido executado. Verifique se o Cloud Scheduler "
+        "disparou o job e o histórico de execuções do Cloud Run Job."
     )
 
     _send_to_discord(content, "staleness alert")

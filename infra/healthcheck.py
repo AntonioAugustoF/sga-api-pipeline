@@ -18,12 +18,12 @@ monitor outage cannot fail or delay the pipeline. When ``HEALTHCHECK_URL`` is
 not set (local runs, tests) every call is a no-op.
 """
 
-import os
 from typing import Literal
 
 import requests
 
 from infra.alerts import _redact_pii
+from infra.config import _env
 from infra.logger import get_logger
 
 logger = get_logger(__name__)
@@ -37,7 +37,7 @@ _SUFFIX: dict[str, str] = {"start": "/start", "success": "", "fail": "/fail"}
 
 def _base_url() -> str | None:
     """Reads the ping URL at call time, so a value set after import is honoured."""
-    url = (os.getenv("HEALTHCHECK_URL") or "").strip()
+    url = _env("HEALTHCHECK_URL") or ""
     return url.rstrip("/") or None
 
 

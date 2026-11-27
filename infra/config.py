@@ -6,38 +6,57 @@ from dotenv import load_dotenv
 # Carrega as variáveis do arquivo .env para o ambiente do Python
 load_dotenv()
 
+# Characters a copy-and-paste carries along without showing them. A value pasted
+# from the first line of a file saved as "UTF-8 with BOM" arrived in Secret
+# Manager as "\ufeffhttps://...", and requests refused the URL before the first
+# call. Stripping them here protects every variable, wherever it came from.
+_INVISIBLE_EDGES = "\ufeff\u200b\u200c\u200d\u2060 \t\r\n"
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    """Reads an environment variable without invisible characters at its edges.
+
+    Empty after cleaning counts as unset, so the default applies.
+    """
+    value = os.getenv(name)
+    if value is None:
+        return default
+    cleaned = value.strip(_INVISIBLE_EDGES)
+    return cleaned or default
+
+
 class Config:
     """Gerenciador de configurações e variáveis de ambiente do pipeline."""
 
     # ====================================
     # 1. ACESSO AO BANCO DE DADOS (DB)
     # ====================================
-    DB_HOST = os.getenv("DB_HOST", "localhost")
-    DB_PORT = os.getenv("DB_PORT", "5432")
-    DB_NAME = os.getenv("DB_NAME")
-    DB_USER = os.getenv("DB_USER")
-    DB_PASSWORD = os.getenv("DB_PASSWORD")
+    DB_HOST = _env("DB_HOST", "localhost")
+    DB_PORT = _env("DB_PORT", "5432")
+    DB_NAME = _env("DB_NAME")
+    DB_USER = _env("DB_USER")
+    DB_PASSWORD = _env("DB_PASSWORD")
 
     # ====================================
     # 2. ACESSO AO SISTEMA ORIGEM
     # ====================================
-    SYSTEM_USER = os.getenv("SYSTEM_USER")
-    SYSTEM_PASSWORD = os.getenv("SYSTEM_PASSWORD")
+    SYSTEM_USER = _env("SYSTEM_USER")
+    SYSTEM_PASSWORD = _env("SYSTEM_PASSWORD")
 
     # ====================================
     # 3. ACESSO À API
     # ====================================
-    API_BASE_URL = os.getenv("API_BASE_URL")
-    API_KEY = os.getenv("API_KEY")
+    API_BASE_URL = _env("API_BASE_URL")
+    API_KEY = _env("API_KEY")
 
     # ====================================
     # 4. ALERTAS (opcional)
     # ====================================
-    DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
+    DISCORD_WEBHOOK_URL = _env("DISCORD_WEBHOOK_URL")
     # Id do usuário mencionado nas falhas, para o alerta gerar push no celular
     # independente da configuração de notificação do canal. Fora do código: é um
     # identificador de conta pessoal e este repositório é público.
-    DISCORD_ALERT_USER_ID = os.getenv("DISCORD_ALERT_USER_ID")
+    DISCORD_ALERT_USER_ID = _env("DISCORD_ALERT_USER_ID")
 
     # ====================================
     # 5. CAMADA RAW: DESTINOS E BIGQUERY (opcional)
@@ -45,14 +64,14 @@ class Config:
     # Lista separada por vírgula dos destinos de write_raw: "postgres", "bigquery".
     # Com mais de um, cada lote é gravado em todos e qualquer falha derruba a chamada.
     # Vazio conta como ausente (o .env.example traz as chaves sem valor).
-    RAW_TARGETS = os.getenv("RAW_TARGETS") or "postgres"
-    GCP_PROJECT = os.getenv("GCP_PROJECT")
-    BQ_RAW_DATASET = os.getenv("BQ_RAW_DATASET") or "raw"
-    BQ_LOCATION = os.getenv("BQ_LOCATION") or "southamerica-east1"
+    RAW_TARGETS = _env("RAW_TARGETS", "postgres")
+    GCP_PROJECT = _env("GCP_PROJECT")
+    BQ_RAW_DATASET = _env("BQ_RAW_DATASET", "raw")
+    BQ_LOCATION = _env("BQ_LOCATION", "southamerica-east1")
 
     # O warehouse que o dbt constrói: "dev" é o PostgreSQL, "bq" o BigQuery.
     # Também decide onde a reconciliação de boletos consulta a fact.
-    DBT_TARGET = os.getenv("DBT_TARGET") or "dev"
+    DBT_TARGET = _env("DBT_TARGET", "dev")
 
     REQUIRED_VARS: ClassVar[list[str]] = [
         "SYSTEM_USER", "SYSTEM_PASSWORD",

@@ -26,7 +26,10 @@ $script:SecretMap = [ordered]@{
     'SYSTEM_USER'           = @{ Secret = 'sga-system-user';       Required = $true;  Sga = $true  }
     'SYSTEM_PASSWORD'       = @{ Secret = 'sga-system-password';   Required = $true;  Sga = $true  }
     'DISCORD_WEBHOOK_URL'   = @{ Secret = 'discord-webhook-url';   Required = $true;  Sga = $false }
-    'HEALTHCHECK_URL'       = @{ Secret = 'healthcheck-url';       Required = $true;  Sga = $false }
+    # Optional at first setup so the infrastructure and the login test do not
+    # wait on a healthchecks.io account; add it with -UpdateSecrets before the
+    # job goes on schedule, since it is the only alert for a run that never starts.
+    'HEALTHCHECK_URL'       = @{ Secret = 'healthcheck-url';       Required = $false; Sga = $false }
     'DISCORD_ALERT_USER_ID' = @{ Secret = 'discord-alert-user-id'; Required = $false; Sga = $false }
 }
 

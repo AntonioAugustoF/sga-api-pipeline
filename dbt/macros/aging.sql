@@ -4,12 +4,12 @@
       than photographed. Isolated in a macro so unit tests can pin it: a test
       that depends on current_date passes or fails depending on the day it runs.
     -#}
-    current_date
+    {{ local_today() }}
 {% endmacro %}
 
 
 {% macro dias_em_atraso(data_vencimento, as_of) %}
-    greatest({{ as_of }} - {{ data_vencimento }}, 0)
+    greatest({{ days_between(as_of, data_vencimento) }}, 0)
 {% endmacro %}
 
 

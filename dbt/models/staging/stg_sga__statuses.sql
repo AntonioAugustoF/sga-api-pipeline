@@ -1,8 +1,7 @@
 with latest_batch as (
 
     select payload, _extracted_at
-    from {{ source('sga', 'statuses') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'statuses') }})
+    from {{ sga_raw_latest_batch('statuses') }} as raw_rows
 
 )
 
@@ -16,7 +15,7 @@ select
     -- system, not whether the customer or vehicle carrying it is active. The
     -- pandas path converts it to a boolean and drops the text column.
     case
-        when payload ->> 'situacao' is null then null
+        when {{ json_text('situacao') }} is null then null
         else {{ clean_json_string('situacao') }} in ('ativo')
     end as situacao_ativa,
 

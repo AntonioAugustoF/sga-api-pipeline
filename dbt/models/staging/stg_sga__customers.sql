@@ -11,11 +11,18 @@ with latest_batch as (
     -- legacy dimension keeps a member the API has stopped returning; a
     -- max(_extracted_at) filter would drop it, and the snapshot version
     -- would survive with every descriptive attribute null.
-    select distinct on (payload ->> 'codigo_associado')
-        payload,
-        _extracted_at
-    from {{ source('sga', 'customers') }}
-    order by payload ->> 'codigo_associado', _extracted_at desc
+    select payload, _extracted_at
+    from (
+        select
+            payload,
+            _extracted_at,
+            row_number() over (
+                partition by {{ json_text('codigo_associado') }}
+                order by _extracted_at desc
+            ) as _version_rank
+        from {{ sga_raw_rows('customers') }} as raw_rows
+    ) ranked
+    where _version_rank = 1
 
 ), status_lookup as (
 
@@ -24,10 +31,9 @@ with latest_batch as (
     -- casing. Reading stg_sga__statuses here would lowercase it and break
     -- reconciliation.
     select
-        payload ->> 'codigo_situacao'    as codigo_situacao,
-        payload ->> 'descricao_situacao' as descricao_situacao
-    from {{ source('sga', 'statuses') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'statuses') }})
+        {{ json_text('codigo_situacao') }}    as codigo_situacao,
+        {{ json_text('descricao_situacao') }} as descricao_situacao
+    from {{ sga_raw_latest_batch('statuses') }} as raw_rows
 
 )
 
@@ -75,7 +81,7 @@ select
     -- place rather than opening a new version.
     case
         when {{ try_json_cast('data_nascimento', 'date') }} is null then null
-        else extract(year from age(current_date, {{ try_json_cast('data_nascimento', 'date') }}))::double precision
+        else cast({{ age_in_years(try_json_cast('data_nascimento', 'date'), local_today()) }} as {{ sql_type('double precision') }})
     end as idade,
 
     _extracted_at

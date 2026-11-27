@@ -1,8 +1,7 @@
 with latest_batch as (
 
     select payload, _extracted_at
-    from {{ source('sga', 'invoice_statuses') }}
-        where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'invoice_statuses') }})
+    from {{ sga_raw_latest_batch('invoice_statuses') }} as raw_rows
 
 )
 
@@ -15,12 +14,12 @@ select
     -- The API is inconsistent across domains, so all three spellings count as
     -- true. Compared after lowercasing, as the pandas helper does.
     case
-        when payload ->> 'considerado_inadimplencia' is null then null
+        when {{ json_text('considerado_inadimplencia') }} is null then null
         else {{ clean_json_string('considerado_inadimplencia') }} in ('y', 's', 'sim')
     end as considerado_inadimplencia,
 
     case
-        when payload ->> 'pago' is null then null
+        when {{ json_text('pago') }} is null then null
         else {{ clean_json_string('pago') }} in ('y', 's', 'sim')
     end as pago,
 

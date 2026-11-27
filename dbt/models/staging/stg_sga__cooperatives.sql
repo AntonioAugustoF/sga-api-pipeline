@@ -6,8 +6,7 @@
 with latest_batch as (
 
     select payload, _extracted_at
-    from {{ source('sga', 'cooperatives') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'cooperatives') }})
+    from {{ sga_raw_latest_batch('cooperatives') }} as raw_rows
 
 )
 
@@ -30,11 +29,11 @@ select
     {{ try_json_cast('valor_pagamento_residual', 'double precision') }} as valor_pagamento_residual,
 
     -- Absent from STR_COLS in the pandas version, so left untouched here.
-    payload ->> 'contato'                    as contato,
-    payload ->> 'telefone_comercial'         as telefone_comercial,
-    payload ->> 'formato_pagamento'          as formato_pagamento,
-    payload ->> 'formato_pagamento_residual' as formato_pagamento_residual,
-    payload ->> 'situacao_origem'            as situacao_origem,
+    {{ json_text('contato') }}                    as contato,
+    {{ json_text('telefone_comercial') }}         as telefone_comercial,
+    {{ json_text('formato_pagamento') }}          as formato_pagamento,
+    {{ json_text('formato_pagamento_residual') }} as formato_pagamento_residual,
+    {{ json_text('situacao_origem') }}            as situacao_origem,
     
     _extracted_at
 from latest_batch

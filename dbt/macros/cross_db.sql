@@ -1,0 +1,337 @@
+{#-
+  The SQL that differs between PostgreSQL and BigQuery, in one place.
+
+  Every model reads raw payloads and converts types through these macros, so
+  the same project builds on both warehouses while they run in parallel. The
+  default__ implementation is PostgreSQL and reproduces exactly what the models
+  wrote inline before the migration; bigquery__ is its equivalent.
+
+  Two differences matter for reconciliation and are handled here rather than
+  in the models:
+    * raw layout. PostgreSQL keeps one table per entity with a jsonb payload
+      per row. BigQuery stores each distinct payload once (raw.payloads) plus a
+      manifest of the rows of each batch (raw.batches); see
+      sql/ddl/bigquery/010_raw_schema.sql. The macros below rebuild the same
+      (payload, _extracted_at) rows from either.
+    * the local day. PostgreSQL's session runs in America/Sao_Paulo, so
+      current_date is local; BigQuery's is UTC, so it is pinned explicitly.
+-#}
+
+
+{# ---------------------------------------------------------------- raw ---- #}
+
+{% macro sga_raw_rows(entity) %}
+    {{ return(adapter.dispatch('sga_raw_rows')(entity)) }}
+{% endmacro %}
+
+{#- Every row ever landed for the entity: (payload, _extracted_at). Rendered as a
+    parenthesised subquery with its own CTEs, never as `source alias`: under
+    dbt build --empty a source renders as an already-aliased subquery. -#}
+{% macro default__sga_raw_rows(entity) %}
+    (select payload, _extracted_at from {{ source('sga', entity) }})
+{% endmacro %}
+
+{% macro bigquery__sga_raw_rows(entity) %}
+    (
+        with manifest as (
+            select payload_hash, _extracted_at
+            from {{ source('sga', 'batches') }}
+            where entity = '{{ entity }}'
+        ), payloads as (
+            select payload_hash, payload
+            from {{ source('sga', 'payloads') }}
+            where entity = '{{ entity }}'
+        )
+        select p.payload, m._extracted_at
+        from manifest m
+        join payloads p on p.payload_hash = m.payload_hash
+    )
+{% endmacro %}
+
+
+{% macro sga_raw_latest_batch(entity) %}
+    {{ return(adapter.dispatch('sga_raw_latest_batch')(entity)) }}
+{% endmacro %}
+
+{#- The rows of the most recent batch only. -#}
+{% macro default__sga_raw_latest_batch(entity) %}
+    (
+        select payload, _extracted_at
+        from {{ source('sga', entity) }}
+        where _extracted_at = (select max(_extracted_at) from {{ source('sga', entity) }})
+    )
+{% endmacro %}
+
+{% macro bigquery__sga_raw_latest_batch(entity) %}
+    (
+        with manifest as (
+            select payload_hash, _extracted_at
+            from {{ source('sga', 'batches') }}
+            where entity = '{{ entity }}'
+            qualify _extracted_at = max(_extracted_at) over ()
+        ), payloads as (
+            select payload_hash, payload
+            from {{ source('sga', 'payloads') }}
+            where entity = '{{ entity }}'
+        )
+        select p.payload, m._extracted_at
+        from manifest m
+        join payloads p on p.payload_hash = m.payload_hash
+    )
+{% endmacro %}
+
+
+{% macro sga_raw_max_extracted_at(entity) %}
+    {{ return(adapter.dispatch('sga_raw_max_extracted_at')(entity)) }}
+{% endmacro %}
+
+{% macro default__sga_raw_max_extracted_at(entity) %}
+    (select max(_extracted_at) from {{ source('sga', entity) }})
+{% endmacro %}
+
+{% macro bigquery__sga_raw_max_extracted_at(entity) %}
+    (select max(_extracted_at) from {{ source('sga', 'batches') }} where entity = '{{ entity }}')
+{% endmacro %}
+
+
+{# --------------------------------------------------------------- json ---- #}
+
+{% macro json_text(key, column='payload') %}
+    {{ return(adapter.dispatch('json_text')(key, column)) }}
+{% endmacro %}
+
+{#- The value at `key` as text, like PostgreSQL's ->>: a scalar comes back
+    unquoted, an array or object as its JSON text, a JSON null as SQL null. -#}
+{% macro default__json_text(key, column) %}
+    ({{ column }} ->> '{{ key }}')
+{% endmacro %}
+
+{% macro bigquery__json_text(key, column) %}
+    (case
+        when json_query({{ column }}, '$."{{ key }}"') = 'null' then null
+        else coalesce(json_value({{ column }}, '$."{{ key }}"'), json_query({{ column }}, '$."{{ key }}"'))
+    end)
+{% endmacro %}
+
+
+{% macro json_array_element(key, index, column='payload') %}
+    {{ return(adapter.dispatch('json_array_element')(key, index, column)) }}
+{% endmacro %}
+
+{% macro default__json_array_element(key, index, column) %}
+    ({{ column }} -> '{{ key }}' ->> {{ index }})
+{% endmacro %}
+
+{% macro bigquery__json_array_element(key, index, column) %}
+    json_value({{ column }}, '$."{{ key }}"[{{ index }}]')
+{% endmacro %}
+
+
+{% macro json_array_join(key, separator=',', column='payload') %}
+    {{ return(adapter.dispatch('json_array_join')(key, separator, column)) }}
+{% endmacro %}
+
+{#- A list of scalars joined into one string, in source order. Null when the
+    key is absent or not an array. -#}
+{% macro default__json_array_join(key, separator, column) %}
+    (
+        select string_agg(e.value, '{{ separator }}' order by e.ord)
+        from jsonb_array_elements_text(
+            case when jsonb_typeof({{ column }} -> '{{ key }}') = 'array' then {{ column }} -> '{{ key }}' end
+        ) with ordinality as e(value, ord)
+    )
+{% endmacro %}
+
+{% macro bigquery__json_array_join(key, separator, column) %}
+    (
+        select string_agg(e, '{{ separator }}' order by o)
+        from unnest(json_value_array({{ column }}, '$."{{ key }}"')) as e with offset as o
+    )
+{% endmacro %}
+
+
+{% macro json_array_join_field(key, field, separator=',', column='payload') %}
+    {{ return(adapter.dispatch('json_array_join_field')(key, field, separator, column)) }}
+{% endmacro %}
+
+{#- A list of objects reduced to one field of each, joined, in source order. -#}
+{% macro default__json_array_join_field(key, field, separator, column) %}
+    (
+        select string_agg(c.value ->> '{{ field }}', '{{ separator }}' order by c.ord)
+        from jsonb_array_elements(
+            case when jsonb_typeof({{ column }} -> '{{ key }}') = 'array' then {{ column }} -> '{{ key }}' end
+        ) with ordinality as c(value, ord)
+    )
+{% endmacro %}
+
+{% macro bigquery__json_array_join_field(key, field, separator, column) %}
+    (
+        select string_agg(json_value(c, '$."{{ field }}"'), '{{ separator }}' order by o)
+        from unnest(json_query_array({{ column }}, '$."{{ key }}"')) as c with offset as o
+    )
+{% endmacro %}
+
+
+{% macro json_is_array(key, column='payload') %}
+    {{ return(adapter.dispatch('json_is_array')(key, column)) }}
+{% endmacro %}
+
+{% macro default__json_is_array(key, column) %}
+    (jsonb_typeof({{ column }} -> '{{ key }}') = 'array')
+{% endmacro %}
+
+{% macro bigquery__json_is_array(key, column) %}
+    (starts_with(ltrim(json_query({{ column }}, '$."{{ key }}"')), '['))
+{% endmacro %}
+
+
+{# -------------------------------------------------------------- types ---- #}
+
+{% macro sql_type(name) %}
+    {{ return(adapter.dispatch('sql_type')(name)) }}
+{% endmacro %}
+
+{#- Type names as the models spell them (PostgreSQL), translated per adapter. -#}
+{% macro default__sql_type(name) %}{{ name }}{% endmacro %}
+
+{% macro bigquery__sql_type(name) %}
+    {%- set mapping = {
+        'text': 'string',
+        'double precision': 'float64',
+        'numeric': 'numeric',
+        'bigint': 'int64',
+        'integer': 'int64',
+        'date': 'date',
+        'timestamptz': 'timestamp',
+        'boolean': 'bool',
+    } -%}
+    {%- if name not in mapping -%}
+        {{ exceptions.raise_compiler_error("sql_type: no BigQuery mapping for '" ~ name ~ "'") }}
+    {%- endif -%}
+    {{ mapping[name] }}
+{%- endmacro %}
+
+
+{% macro try_cast_text(expression, type) %}
+    {{ return(adapter.dispatch('try_cast_text')(expression, type)) }}
+{% endmacro %}
+
+{#- Casts text to `type`, or null when it does not parse — pandas'
+    to_numeric(errors="coerce"). -#}
+{% macro default__try_cast_text(expression, type) %}
+    case
+        when pg_input_is_valid({{ expression }}, '{{ type }}')
+        then ({{ expression }})::{{ type }}
+    end
+{% endmacro %}
+
+{% macro bigquery__try_cast_text(expression, type) %}
+    safe_cast({{ expression }} as {{ sql_type(type) }})
+{% endmacro %}
+
+
+{% macro typed_null(type) %}
+    cast(null as {{ sql_type(type) }})
+{% endmacro %}
+
+
+{% macro trim_whitespace(expression, include_nbsp=true) %}
+    {{ return(adapter.dispatch('trim_whitespace')(expression, include_nbsp)) }}
+{% endmacro %}
+
+{#- Python's str.strip() set, explicitly, plus U+00A0 when asked: btrim and
+    TRIM only remove what they are given. -#}
+{% macro default__trim_whitespace(expression, include_nbsp) %}
+    btrim({{ expression }}, E' \t\n\r\f\v'{% if include_nbsp %} || U&'\00A0'{% endif %})
+{% endmacro %}
+
+{% macro bigquery__trim_whitespace(expression, include_nbsp) %}
+    trim({{ expression }}, ' \t\n\r\f\v{% if include_nbsp %} {% endif %}')
+{% endmacro %}
+
+
+{# --------------------------------------------------------------- dates ---- #}
+
+{% macro local_date(timestamp_expression) %}
+    {{ return(adapter.dispatch('local_date')(timestamp_expression)) }}
+{% endmacro %}
+
+{#- The calendar day in São Paulo of a UTC timestamp. -#}
+{% macro default__local_date(timestamp_expression) %}
+    (({{ timestamp_expression }}) at time zone 'America/Sao_Paulo')::date
+{% endmacro %}
+
+{% macro bigquery__local_date(timestamp_expression) %}
+    date({{ timestamp_expression }}, 'America/Sao_Paulo')
+{% endmacro %}
+
+
+{% macro to_date(timestamp_expression) %}
+    {{ return(adapter.dispatch('to_date')(timestamp_expression)) }}
+{% endmacro %}
+
+{#- A timestamp without time zone (dbt snapshot validity columns) truncated to
+    its date, with no time zone conversion. -#}
+{% macro default__to_date(timestamp_expression) %}
+    ({{ timestamp_expression }})::date
+{% endmacro %}
+
+{% macro bigquery__to_date(timestamp_expression) %}
+    date({{ timestamp_expression }})
+{% endmacro %}
+
+
+{% macro local_today() %}
+    {{ return(adapter.dispatch('local_today')()) }}
+{% endmacro %}
+
+{% macro default__local_today() %}current_date{% endmacro %}
+
+{% macro bigquery__local_today() %}current_date('America/Sao_Paulo'){% endmacro %}
+
+
+{% macro days_between(later, earlier) %}
+    {{ return(adapter.dispatch('days_between')(later, earlier)) }}
+{% endmacro %}
+
+{#- Whole days from `earlier` to `later`, both dates. -#}
+{% macro default__days_between(later, earlier) %}
+    ({{ later }} - {{ earlier }})
+{% endmacro %}
+
+{% macro bigquery__days_between(later, earlier) %}
+    date_diff({{ later }}, {{ earlier }}, day)
+{% endmacro %}
+
+
+{% macro add_years(date_expression, years) %}
+    {{ return(adapter.dispatch('add_years')(date_expression, years)) }}
+{% endmacro %}
+
+{% macro default__add_years(date_expression, years) %}
+    ({{ date_expression }} + interval '{{ years }} years')
+{% endmacro %}
+
+{% macro bigquery__add_years(date_expression, years) %}
+    date_add({{ date_expression }}, interval {{ years }} year)
+{% endmacro %}
+
+
+{% macro age_in_years(birth_date, as_of) %}
+    {{ return(adapter.dispatch('age_in_years')(birth_date, as_of)) }}
+{% endmacro %}
+
+{#- Completed years, like PostgreSQL's extract(year from age(...)): a birthday
+    later in the year has not happened yet. -#}
+{% macro default__age_in_years(birth_date, as_of) %}
+    extract(year from age({{ as_of }}, {{ birth_date }}))
+{% endmacro %}
+
+{% macro bigquery__age_in_years(birth_date, as_of) %}
+    (
+        extract(year from {{ as_of }}) - extract(year from {{ birth_date }})
+        - if(
+            format_date('%m%d', {{ as_of }}) < format_date('%m%d', {{ birth_date }}), 1, 0
+        )
+    )
+{% endmacro %}

@@ -19,10 +19,10 @@ select
     data_vencimento_habilitacao,
     case
         when data_nascimento < date '1900-01-01' then 'nascimento anterior a 1900'
-        when data_nascimento > current_date      then 'nascimento no futuro'
+        when data_nascimento > {{ local_today() }}      then 'nascimento no futuro'
         else 'habilitacao vence daqui a mais de 20 anos'
     end as motivo
 from {{ ref('stg_sga__customers') }}
 where data_nascimento < date '1900-01-01'
-   or data_nascimento > current_date
-   or data_vencimento_habilitacao > current_date + interval '20 years'
+   or data_nascimento > {{ local_today() }}
+   or data_vencimento_habilitacao > {{ add_years(local_today(), 20) }}

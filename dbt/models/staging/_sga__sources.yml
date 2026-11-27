@@ -1,10 +1,21 @@
 version: 2
 
+# The raw layer has a different shape on each warehouse, so the tables declared
+# here depend on the target. Models never read them directly: they go through
+# sga_raw_rows / sga_raw_latest_batch (macros/cross_db.sql), which rebuild the
+# same (payload, _extracted_at) rows from either layout.
+#
+#   * PostgreSQL: one append-only table per entity, a jsonb payload per row.
+#   * BigQuery: each distinct payload stored once in `payloads`, plus the
+#     `batches` manifest listing the rows of every extraction batch. The same
+#     history, without storing each night's unchanged snapshot again: 4.4 GB of
+#     raw in PostgreSQL is 206 MB of distinct payloads.
+
 sources:
   - name: sga
     description: >
-      Raw API payloads landed by extract/, one row per record, untouched.
-      Append-only: every run adds a batch, and a batch shares one _extracted_at.
+      Raw API payloads landed by extract/, untouched. Append-only: every run
+      adds a batch, and a batch shares one _extracted_at.
     schema: raw
 
     freshness:
@@ -13,18 +24,40 @@ sources:
     loaded_at_field: _extracted_at
 
     tables:
+      # PostgreSQL layout ----------------------------------------------------
       - name: regionals
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: cooperatives
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: statuses
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: invoice_statuses
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: volunteers
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: customers
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: vehicles
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: invoices
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: delinquency
+        config: {enabled: "{{ target.type == 'postgres' }}"}
       - name: invoice_lookups
         description: >
           Invoices re-read one by one through /buscar/boleto because they left
           the open status outside every extraction window. Only receives a
           batch on nights with something to reconcile, hence no freshness.
         freshness: null
+        config: {enabled: "{{ target.type == 'postgres' }}"}
+
+      # BigQuery layout ------------------------------------------------------
+      - name: payloads
+        description: Each distinct payload once, keyed by (entity, payload_hash).
+        freshness: null
+        config: {enabled: "{{ target.type == 'bigquery' }}"}
+      - name: batches
+        description: >
+          The manifest: one row per record of every extraction batch, pointing
+          at its payload. Reconstructs any past batch exactly.
+        config: {enabled: "{{ target.type == 'bigquery' }}"}

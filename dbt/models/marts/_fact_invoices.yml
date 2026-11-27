@@ -30,7 +30,7 @@ unit_tests:
     model: fact_invoices
     overrides:
       macros:
-        aging_as_of: "'2026-11-27'::date"
+        aging_as_of: "cast('2026-11-27' as date)"
     given:
       - input: ref('fact_invoices_base')
         rows:

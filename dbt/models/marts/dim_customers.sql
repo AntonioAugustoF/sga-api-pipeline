@@ -25,10 +25,11 @@
 {{
     config(
         materialized = 'table',
-        post_hook = [
+        post_hook = ([
             "create unique index on {{ this }} (sk_customer)",
             "create index on {{ this }} (codigo_associado, valido_de)",
-        ],
+        ] if target.type == 'postgres' else []),
+        cluster_by = (['codigo_associado', 'valido_de'] if target.type == 'bigquery' else none),
     )
 }}
 
@@ -100,10 +101,10 @@ select
     -- vanish from point-in-time attribution.
     case
         when v.numero_versao = 1 then date '1900-01-01'
-        else v.dbt_valid_from::date
+        else {{ to_date('v.dbt_valid_from') }}
     end as valido_de,
 
-    v.dbt_valid_to::date       as valido_ate,
+    {{ to_date('v.dbt_valid_to') }}       as valido_ate,
     v.dbt_valid_to is null     as vigente,
 
     {{ dbt.current_timestamp() }} as criado_em

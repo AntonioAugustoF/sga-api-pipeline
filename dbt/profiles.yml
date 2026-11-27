@@ -1,12 +1,29 @@
+# Two targets during the migration, chosen with DBT_TARGET (default: dev).
+#
+#   dev — the PostgreSQL warehouse on the notebook, still in production.
+#   bq  — BigQuery. Authenticates with Application Default Credentials: the
+#         Cloud Run job's service account in the cloud, `gcloud auth
+#         application-default login` on a workstation. No key file, so no
+#         credential to leak from a public repository.
 sga:
-  target: dev
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
   outputs:
     dev:
       type: postgres
-      host: "{{ env_var('DB_HOST') }}"
-      port: "{{ env_var('DB_PORT') | int }}"
-      user: "{{ env_var('DB_USER') }}"
-      password: "{{ env_var('DB_PASSWORD') }}"
-      database: "{{ env_var('DB_NAME') }}"
+      host: "{{ env_var('DB_HOST', 'localhost') }}"
+      port: "{{ env_var('DB_PORT', '5432') | int }}"
+      user: "{{ env_var('DB_USER', '') }}"
+      password: "{{ env_var('DB_PASSWORD', '') }}"
+      database: "{{ env_var('DB_NAME', '') }}"
       schema: analytics
       threads: 4
+    bq:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT', 'unset-project') }}"
+      dataset: analytics
+      location: "{{ env_var('BQ_LOCATION', 'southamerica-east1') }}"
+      threads: 4
+      job_execution_timeout_seconds: 1800
+      job_retries: 2
+      priority: interactive

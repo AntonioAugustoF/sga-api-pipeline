@@ -15,6 +15,7 @@
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        cluster_by = (['codigo_boleto'] if target.type == 'bigquery' else none),
     )
 }}
 
@@ -31,11 +32,15 @@ with invoices as (
     -- contributes no rows, matching the dropna in the pandas version.
     select
         i.codigo_boleto,
-        v.codigo_veiculo,
+        {% if target.type == 'bigquery' %}codigo_veiculo{% else %}v.codigo_veiculo{% endif %},
         i.valor_boleto,
         i._extracted_at
     from invoices i
+    {% if target.type == 'bigquery' -%}
+    cross join unnest(split(i.veiculo, ',')) as codigo_veiculo
+    {%- else -%}
     cross join lateral unnest(string_to_array(i.veiculo, ',')) as v(codigo_veiculo)
+    {%- endif %}
     where i.veiculo is not null
       and i.veiculo <> ''
 
@@ -55,6 +60,6 @@ select
     valor_boleto / count(*) over (partition by codigo_boleto) as valor_rateado,
 
     {{ dbt.current_timestamp() }} as criado_em,
-    (_extracted_at at time zone 'America/Sao_Paulo')::date as data_referencia
+    {{ local_date('_extracted_at') }} as data_referencia
 
 from deduped

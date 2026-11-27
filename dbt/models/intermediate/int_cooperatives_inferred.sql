@@ -10,21 +10,18 @@
 
 with from_api as (
 
-    select payload ->> 'codigo_cooperativa' as codigo_cooperativa
-    from {{ source('sga', 'cooperatives') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'cooperatives') }})
+    select {{ json_text('codigo_cooperativa') }} as codigo_cooperativa
+    from {{ sga_raw_latest_batch('cooperatives') }} as raw_rows
 
 ), referenced as (
 
-    select distinct payload ->> 'codigo_cooperativa' as codigo_cooperativa
-    from {{ source('sga', 'customers') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'customers') }})
+    select distinct {{ json_text('codigo_cooperativa') }} as codigo_cooperativa
+    from {{ sga_raw_latest_batch('customers') }} as raw_rows
 
     union
 
-    select distinct payload ->> 'codigo_cooperativa'
-    from {{ source('sga', 'vehicles') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'vehicles')}})
+    select distinct {{ json_text('codigo_cooperativa') }}
+    from {{ sga_raw_latest_batch('vehicles') }} as raw_rows
 
 )
 

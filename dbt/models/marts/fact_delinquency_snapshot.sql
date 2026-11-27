@@ -16,10 +16,12 @@
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
         post_hook = ["{{ backfill_sk_customer('data_emissao') }}"],
+        partition_by = ({'field': 'dt_referencia', 'data_type': 'date'} if target.type == 'bigquery' else none),
+        cluster_by = (['codigo_boleto'] if target.type == 'bigquery' else none),
     )
 }}
 
-{%- set dt_referencia = "(d._extracted_at at time zone 'America/Sao_Paulo')::date" -%}
+{%- set dt_referencia = local_date('d._extracted_at') -%}
 
 with delinquency as (
 

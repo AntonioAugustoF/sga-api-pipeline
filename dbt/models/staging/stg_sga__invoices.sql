@@ -12,14 +12,13 @@
 with latest_batch as (
 
     select payload, _extracted_at
-    from {{ source('sga', 'invoices') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'invoices') }})
+    from {{ sga_raw_latest_batch('invoices') }} as raw_rows
 
 )
 
 select
     {{ clean_json_string('codigo_associado') }}                   as codigo_associado,
-    payload ->> 'nome_associado'                     as nome_associado,
+    {{ json_text('nome_associado') }}                     as nome_associado,
     {{ clean_json_string('cpf_associado') }}                      as cpf_associado,
     {{ clean_json_string('codigo_situacao_associado') }}          as codigo_situacao_associado,
     {{ clean_json_string('descricao_situacao_associado') }}       as descricao_situacao_associado,
@@ -58,18 +57,15 @@ select
     {{ clean_json_string('descricao_tipo_baixa_boleto') }}        as descricao_tipo_baixa_boleto,
     {{ clean_json_string('codigo_situacao') }}                    as codigo_situacao,
     {{ try_json_cast('controle_carne', 'bigint') }}                     as controle_carne,
-    payload ->> 'parcelado'                          as parcelado,
+    {{ json_text('parcelado') }}                          as parcelado,
 
     -- flatten_single_value_lists: a one-element list becomes the element itself,
     -- an empty one becomes null.
-    payload -> 'beneficiario' ->> 0 as beneficiario,
+    {{ json_array_element('beneficiario', 0) }} as beneficiario,
 
     -- join_list_columns: the vehicle list is serialised for relational storage.
     -- The exploded form lives in the bridge, not here.
-    (
-        select string_agg(value, ',')
-        from jsonb_array_elements_text(payload -> 'veiculo')
-    ) as veiculo,
+    {{ json_array_join('veiculo') }} as veiculo,
 
     _extracted_at
 from latest_batch

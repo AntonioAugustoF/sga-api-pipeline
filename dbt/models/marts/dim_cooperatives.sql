@@ -28,14 +28,14 @@ with from_source as (
 
     select
         codigo_cooperativa, nome,
-        null::double precision as valor_pagamento,
-        null::text as logradouro, null::text as numero, null::text as complemento,
-        null::text as bairro, null::text as cidade, null::text as estado,
-        null::text as cep, null::text as email, null::text as cpf,
-        null::text as contato, null::text as telefone,
-        null::double precision as valor_pagamento_residual,
-        null::text as telefone_comercial,
-        null::text as formato_pagamento_residual, null::text as formato_pagamento,
+        {{ typed_null('double precision') }} as valor_pagamento,
+        {{ typed_null('text') }} as logradouro, {{ typed_null('text') }} as numero, {{ typed_null('text') }} as complemento,
+        {{ typed_null('text') }} as bairro, {{ typed_null('text') }} as cidade, {{ typed_null('text') }} as estado,
+        {{ typed_null('text') }} as cep, {{ typed_null('text') }} as email, {{ typed_null('text') }} as cpf,
+        {{ typed_null('text') }} as contato, {{ typed_null('text') }} as telefone,
+        {{ typed_null('double precision') }} as valor_pagamento_residual,
+        {{ typed_null('text') }} as telefone_comercial,
+        {{ typed_null('text') }} as formato_pagamento_residual, {{ typed_null('text') }} as formato_pagamento,
         situacao, situacao_origem,
         (select max(_extracted_at) from {{ ref('stg_sga__cooperatives') }}) as _extracted_at
     from {{ ref('int_cooperatives_inferred') }}
@@ -80,6 +80,6 @@ select
     -- _extracted_at is stored in UTC and a bare ::date would resolve against
     -- the session TimeZone, so the same batch could land on two different
     -- dates depending on who queries it.
-    (_extracted_at at time zone 'America/Sao_Paulo')::date as data_referencia
+    {{ local_date('_extracted_at') }} as data_referencia
 
 from combined

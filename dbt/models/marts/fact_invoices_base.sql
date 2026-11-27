@@ -34,6 +34,7 @@
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
         post_hook = ["{{ backfill_sk_customer('data_emissao') }}"],
+        cluster_by = (['codigo_associado', 'codigo_boleto'] if target.type == 'bigquery' else none),
     )
 }}
 
@@ -76,7 +77,7 @@ with listing as (
 
     -- Invoices to correct that the listing did not bring: start from the row
     -- already stored. Its _extracted_at is replaced by the lookup's below.
-    select {{ listing_columns | join(', ') }}, null::timestamptz as _extracted_at
+    select {{ listing_columns | join(', ') }}, {{ typed_null('timestamptz') }} as _extracted_at
     from {{ this }}
     where codigo_boleto in (select codigo_boleto from lookups)
       and codigo_boleto not in (select codigo_boleto from listing)
@@ -133,7 +134,7 @@ select
 
     -- The date of the observation this row reflects, from the data rather than
     -- the run date: the listing batch, or the lookup that corrected the row.
-    (i._extracted_at at time zone 'America/Sao_Paulo')::date as data_referencia
+    {{ local_date('i._extracted_at') }} as data_referencia
 
 from invoices i
 left join customer_versions v

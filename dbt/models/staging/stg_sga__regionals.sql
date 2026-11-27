@@ -8,34 +8,31 @@
 
 with latest_batch as (
 
-    select
-        payload,
-        _extracted_at
-    from {{ source('sga', 'regionals') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga','regionals') }})
+    select payload, _extracted_at
+    from {{ sga_raw_latest_batch('regionals') }} as raw_rows
 
 )
 
 select
     -- btrim is given the explicit character set because Python's str.strip()
     -- removes every whitespace character, while btrim defaults to spaces only.
-    lower(btrim(payload ->> 'codigo_regional', E' \t\n\r\f\v')) as codigo_regional,
-    lower(btrim(payload ->> 'nome',            E' \t\n\r\f\v')) as nome,
-    lower(btrim(payload ->> 'nome_fantasia',   E' \t\n\r\f\v')) as nome_fantasia,
-    lower(btrim(payload ->> 'cnpj',            E' \t\n\r\f\v')) as cnpj,
-    lower(btrim(payload ->> 'logradouro',      E' \t\n\r\f\v')) as logradouro,
-    lower(btrim(payload ->> 'numero',          E' \t\n\r\f\v')) as numero,
-    lower(btrim(payload ->> 'complemento',     E' \t\n\r\f\v')) as complemento,
-    lower(btrim(payload ->> 'bairro',          E' \t\n\r\f\v')) as bairro,
-    lower(btrim(payload ->> 'cidade',          E' \t\n\r\f\v')) as cidade,
-    lower(btrim(payload ->> 'estado',          E' \t\n\r\f\v')) as estado,
-    lower(btrim(payload ->> 'cep',             E' \t\n\r\f\v')) as cep,
-    lower(btrim(payload ->> 'email',           E' \t\n\r\f\v')) as email,
-    lower(btrim(payload ->> 'telefone',        E' \t\n\r\f\v')) as telefone,
-    lower(btrim(payload ->> 'situacao',        E' \t\n\r\f\v')) as situacao,
+    lower({{ trim_whitespace(json_text('codigo_regional'), include_nbsp=false) }}) as codigo_regional,
+    lower({{ trim_whitespace(json_text('nome'), include_nbsp=false) }}) as nome,
+    lower({{ trim_whitespace(json_text('nome_fantasia'), include_nbsp=false) }}) as nome_fantasia,
+    lower({{ trim_whitespace(json_text('cnpj'), include_nbsp=false) }}) as cnpj,
+    lower({{ trim_whitespace(json_text('logradouro'), include_nbsp=false) }}) as logradouro,
+    lower({{ trim_whitespace(json_text('numero'), include_nbsp=false) }}) as numero,
+    lower({{ trim_whitespace(json_text('complemento'), include_nbsp=false) }}) as complemento,
+    lower({{ trim_whitespace(json_text('bairro'), include_nbsp=false) }}) as bairro,
+    lower({{ trim_whitespace(json_text('cidade'), include_nbsp=false) }}) as cidade,
+    lower({{ trim_whitespace(json_text('estado'), include_nbsp=false) }}) as estado,
+    lower({{ trim_whitespace(json_text('cep'), include_nbsp=false) }}) as cep,
+    lower({{ trim_whitespace(json_text('email'), include_nbsp=false) }}) as email,
+    lower({{ trim_whitespace(json_text('telefone'), include_nbsp=false) }}) as telefone,
+    lower({{ trim_whitespace(json_text('situacao'), include_nbsp=false) }}) as situacao,
 
-    payload ->> 'website'         as website,
-    payload ->> 'situacao_origem' as situacao_origem,
+    {{ json_text('website') }}         as website,
+    {{ json_text('situacao_origem') }} as situacao_origem,
 
     _extracted_at
     from latest_batch

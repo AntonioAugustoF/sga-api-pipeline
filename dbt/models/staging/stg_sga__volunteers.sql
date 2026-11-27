@@ -9,8 +9,7 @@
 with latest_batch as (
 
     select payload, _extracted_at
-    from {{ source('sga', 'volunteers') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'volunteers') }})
+    from {{ sga_raw_latest_batch('volunteers') }} as raw_rows
 
 )
 
@@ -42,14 +41,8 @@ select
     -- "".join([]) — a volunteer with no cooperative is not a volunteer with an
     -- unknown one.
     case
-        when jsonb_typeof(payload -> 'cooperativas') <> 'array' then null
-        else coalesce(
-            (
-                select string_agg(c.value ->> 'codigo_cooperativa', ',' order by c.ord)
-                from jsonb_array_elements(payload -> 'cooperativas') with ordinality as c(value, ord)
-            ),
-            ''
-        )
+        when not coalesce({{ json_is_array('cooperativas') }}, false) then null
+        else coalesce({{ json_array_join_field('cooperativas', 'codigo_cooperativa') }}, '')
     end as cooperativas,
 
     -- In this entity situacao_origem is inside STR_COLS, unlike every other

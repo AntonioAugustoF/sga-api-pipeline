@@ -13,11 +13,18 @@ with latest_batch as (
     -- legacy dimension keeps a member the API has stopped returning; a
     -- max(_extracted_at) filter would drop it, and the snapshot version
     -- would survive with every descriptive attribute null.
-    select distinct on (payload ->> 'codigo_veiculo')
-        payload,
-        _extracted_at
-    from {{ source('sga', 'vehicles') }}
-    order by payload ->> 'codigo_veiculo', _extracted_at desc
+    select payload, _extracted_at
+    from (
+        select
+            payload,
+            _extracted_at,
+            row_number() over (
+                partition by {{ json_text('codigo_veiculo') }}
+                order by _extracted_at desc
+            ) as _version_rank
+        from {{ sga_raw_rows('vehicles') }} as raw_rows
+    ) ranked
+    where _version_rank = 1
 
 )
 
@@ -39,7 +46,7 @@ select
     {{ try_json_cast('data_reativacao', 'date') }}          as data_reativacao,
     {{ try_json_cast('data_alteracao', 'date') }}           as data_alteracao,
     {{ clean_json_string('codigo_depreciacao') }}       as codigo_depreciacao,
-    payload ->> 'codigo_tipo_envio_boleto' as codigo_tipo_envio_boleto,
+    {{ json_text('codigo_tipo_envio_boleto') }} as codigo_tipo_envio_boleto,
     {{ clean_json_string('codigo_regional') }}          as codigo_regional,
     {{ clean_json_string('codigo_cooperativa') }}       as codigo_cooperativa,
     {{ clean_json_string('codigo_marca') }}             as codigo_marca,

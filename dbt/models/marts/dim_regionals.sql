@@ -47,6 +47,6 @@ select
     -- _extracted_at is stored  in UTC and a bare ::date would resolve against
     -- the session TimeZone, so the same batch could land on two different
     -- dates depending on who queries it.
-    (_extracted_at at time zone 'America/Sao_Paulo')::date as data_referencia
+    {{ local_date('_extracted_at') }} as data_referencia
 
     from {{ ref('stg_sga__regionals') }}

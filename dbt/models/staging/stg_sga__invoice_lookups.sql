@@ -19,9 +19,8 @@
 with latest_batch as (
 
     select payload, _extracted_at
-    from {{ source('sga', 'invoice_lookups') }}
-    where _extracted_at = (select max(_extracted_at) from {{ source('sga', 'invoice_lookups') }})
-      and _extracted_at > (select max(_extracted_at) from {{ source('sga', 'invoices') }})
+    from {{ sga_raw_latest_batch('invoice_lookups') }} as raw_rows
+    where _extracted_at > {{ sga_raw_max_extracted_at('invoices') }}
 
 )
 

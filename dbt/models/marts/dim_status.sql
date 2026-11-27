@@ -21,6 +21,6 @@ select
     situacao_ativa,
 
     {{ dbt.current_timestamp() }} as criado_em,
-    (_extracted_at at time zone 'America/Sao_Paulo')::date as data_referencia
+    {{ local_date('_extracted_at') }} as data_referencia
 
 from {{ ref('stg_sga__statuses') }}

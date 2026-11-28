@@ -270,14 +270,19 @@
     {{ return(adapter.dispatch('to_date')(timestamp_expression)) }}
 {% endmacro %}
 
-{#- A timestamp without time zone (dbt snapshot validity columns) truncated to
-    its date, with no time zone conversion. -#}
+{#- The local calendar date of a dbt snapshot validity column.
+
+    On PostgreSQL dbt stamps those columns as timestamp without time zone in
+    the session's zone (America/Sao_Paulo), so truncating is already the local
+    date. On BigQuery they are TIMESTAMP, an instant in UTC, and a plain date()
+    would move every version opened between 21:00 and midnight to the next
+    day; the zone has to be named. -#}
 {% macro default__to_date(timestamp_expression) %}
     ({{ timestamp_expression }})::date
 {% endmacro %}
 
 {% macro bigquery__to_date(timestamp_expression) %}
-    date({{ timestamp_expression }})
+    date({{ timestamp_expression }}, 'America/Sao_Paulo')
 {% endmacro %}
 
 

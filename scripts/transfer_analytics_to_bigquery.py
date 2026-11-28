@@ -29,7 +29,7 @@ import tempfile
 import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -123,8 +123,19 @@ def _float(value: Any) -> float:
     return result
 
 
+# BigQuery NUMERIC keeps 9 decimal places. Some PostgreSQL numeric columns
+# were filled from float arithmetic and carry residues such as
+# 7.57999999999998; they are rounded the way CAST(... AS NUMERIC) rounds,
+# half away from zero. Sums are compared to the cent, so this cannot hide a
+# real difference.
+_NUMERIC_SCALE = Decimal("1e-9")
+
+
 def _numeric(value: Any) -> str:
-    return str(value if isinstance(value, Decimal) else Decimal(str(value)))
+    number = value if isinstance(value, Decimal) else Decimal(str(value))
+    if number.as_tuple().exponent < _NUMERIC_SCALE.as_tuple().exponent:
+        number = number.quantize(_NUMERIC_SCALE, rounding=ROUND_HALF_UP)
+    return str(number)
 
 
 def _string(value: Any) -> str:
@@ -185,16 +196,19 @@ def dump_table(
     return rows
 
 
+# EXCEPTION only exists as part of a BEGIN ... END block.
 _REPLACE_SCRIPT = """
-BEGIN TRANSACTION;
-DELETE FROM `{target}` WHERE TRUE;
-INSERT INTO `{target}` ({columns}) SELECT {columns} FROM `{stage}`;
-ASSERT (SELECT COUNT(*) FROM `{target}`) = @expected_rows
-  AS 'row count after the copy does not match the PostgreSQL table';
-COMMIT TRANSACTION;
+BEGIN
+  BEGIN TRANSACTION;
+  DELETE FROM `{target}` WHERE TRUE;
+  INSERT INTO `{target}` ({columns}) SELECT {columns} FROM `{stage}`;
+  ASSERT (SELECT COUNT(*) FROM `{target}`) = @expected_rows
+    AS 'row count after the copy does not match the PostgreSQL table';
+  COMMIT TRANSACTION;
 EXCEPTION WHEN ERROR THEN
   ROLLBACK TRANSACTION;
   RAISE USING MESSAGE = @@error.message;
+END;
 """
 
 

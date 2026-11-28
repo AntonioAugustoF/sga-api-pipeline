@@ -60,3 +60,9 @@ def test_an_unsupported_type_is_refused_up_front():
 def test_a_column_on_one_side_only_is_an_error():
     with pytest.raises(AnalyticsTransferError, match="PostgreSQL only: \\['extra'\\]"):
         check_same_columns("t", {"a": "text", "extra": "text"}, _schema(a="STRING"))
+
+
+def test_numeric_beyond_nine_decimals_is_rounded_like_a_bigquery_cast():
+    convert = converters_for(_schema(diferenca="NUMERIC"))["diferenca"]
+    assert convert(Decimal("7.57999999999998")) == "7.580000000"
+    assert convert(Decimal("-0.0000000005")) == "-1E-9"

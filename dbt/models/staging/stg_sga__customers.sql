@@ -74,7 +74,7 @@ select
     {{ clean_json_string('codigo_cooperativa') }}          as codigo_cooperativa,
     {{ clean_json_string('codigo_voluntario') }}           as codigo_voluntario,
 
-    lookup.descricao_situacao,
+    status_ref.descricao_situacao,
 
     -- Age in full years, recomputed on every run against the current date, as
     -- calculate_age does. It is not a monitored column, so it refreshes in
@@ -86,5 +86,5 @@ select
 
     _extracted_at
 from latest_batch
-left join status_lookup lookup
-    on lookup.codigo_situacao = {{ clean_json_string('codigo_situacao') }}
+left join status_lookup status_ref
+    on status_ref.codigo_situacao = {{ clean_json_string('codigo_situacao') }}

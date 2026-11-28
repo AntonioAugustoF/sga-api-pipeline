@@ -225,8 +225,18 @@
     end
 {% endmacro %}
 
+{#- PostgreSQL's date input takes the calendar date of an ISO timestamp and
+    ignores its time and offset: '2024-03-01T00:00:00-0300'::date is
+    2024-03-01. BigQuery's SAFE_CAST to DATE rejects anything but YYYY-MM-DD,
+    and the API sends most vehicle, customer and volunteer dates with a time,
+    so a plain cast turned all of them into null. The leading date is taken
+    when what follows it is a time, as PostgreSQL does. -#}
 {% macro bigquery__try_cast_text(expression, type) %}
+    {%- if type == 'date' -%}
+    safe_cast(regexp_extract({{ expression }}, r'^(\d{4}-\d{2}-\d{2})(?:[T ].*)?$') as date)
+    {%- else -%}
     safe_cast({{ expression }} as {{ sql_type(type) }})
+    {%- endif -%}
 {% endmacro %}
 
 
@@ -332,11 +342,20 @@
     extract(year from age({{ as_of }}, {{ birth_date }}))
 {% endmacro %}
 
+{#- A birth date after as_of (a typing error at the source) gives a negative
+    age. PostgreSQL's age() truncates it toward zero, so it is computed here as
+    the negated age the other way round rather than floored. -#}
 {% macro bigquery__age_in_years(birth_date, as_of) %}
+    if(
+        {{ as_of }} >= {{ birth_date }},
+        {{ _bigquery_completed_years(birth_date, as_of) }},
+        -{{ _bigquery_completed_years(as_of, birth_date) }}
+    )
+{% endmacro %}
+
+{% macro _bigquery_completed_years(earlier, later) %}
     (
-        extract(year from {{ as_of }}) - extract(year from {{ birth_date }})
-        - if(
-            format_date('%m%d', {{ as_of }}) < format_date('%m%d', {{ birth_date }}), 1, 0
-        )
+        extract(year from {{ later }}) - extract(year from {{ earlier }})
+        - if(format_date('%m%d', {{ later }}) < format_date('%m%d', {{ earlier }}), 1, 0)
     )
 {% endmacro %}

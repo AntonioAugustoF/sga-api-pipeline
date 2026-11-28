@@ -18,7 +18,7 @@ with from_api as (
     select distinct {{ json_text('codigo_cooperativa') }} as codigo_cooperativa
     from {{ sga_raw_latest_batch('customers') }} as raw_rows
 
-    union
+    union distinct
 
     select distinct {{ json_text('codigo_cooperativa') }}
     from {{ sga_raw_latest_batch('vehicles') }} as raw_rows

@@ -82,6 +82,8 @@ def run_pipeline() -> None:
     logger.info("Starting full pipeline...")
 
     config.validate()
+    # Read before the extractions, so a malformed value fails the run up front.
+    lookups_enabled = config.invoice_lookups_enabled()
 
     states = {
         name: _as_task(name, fn)(return_state=True) for name, fn in INDEPENDENT_EXTRACTIONS.items()
@@ -92,11 +94,19 @@ def run_pipeline() -> None:
     # fails, tonight's batches are still complete and the warehouse is still
     # built from them. The flow fails afterwards, so the alert fires anyway.
     # Not retried: a 403 from the source means "stop calling".
-    lookup_state = task(run_invoice_lookup_extraction, name="extract-invoice-lookups")(return_state=True)
+    if lookups_enabled:
+        lookup_state = task(run_invoice_lookup_extraction, name="extract-invoice-lookups")(return_state=True)
+    else:
+        lookup_state = None
+        logger.warning(
+            "Invoice lookups skipped: INVOICE_LOOKUPS_ENABLED=false. Open invoices missing from "
+            "the delinquency batch are not reconciled in this warehouse."
+        )
 
     run_dbt_build()
 
-    _raise_if_failed({"invoice-lookups": lookup_state})
+    if lookup_state is not None:
+        _raise_if_failed({"invoice-lookups": lookup_state})
 
     logger.info("Pipeline finished successfully.")
 

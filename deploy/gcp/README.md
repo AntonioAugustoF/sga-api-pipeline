@@ -1,7 +1,7 @@
 # Deploy no Google Cloud (BigQuery + Cloud Run Job + Cloud Scheduler)
 
 O pipeline roda uma vez por noite como um **Cloud Run Job**: o Cloud Scheduler
-dispara o job às 03:00 (America/Sao_Paulo), o container executa
+dispara o job às 04:00 (America/Sao_Paulo), o container executa
 `python -m orchestrators.run_pipeline` uma vez e termina com o status da
 execução. Não há servidor ligado entre uma noite e outra.
 
@@ -9,7 +9,7 @@ execução. Não há servidor ligado entre uma noite e outra.
 |---|---|
 | Artifact Registry `sga` | guarda a imagem do job |
 | Cloud Run Job `sga-pipeline` | roda extração → dbt build, 1 task, 2 vCPU / 2 GiB, timeout 6h15 |
-| Cloud Scheduler `sga-pipeline-daily` | dispara o job às 03:00 |
+| Cloud Scheduler `sga-pipeline-daily` | dispara o job às 04:00 |
 | BigQuery `raw` e `analytics` | o data warehouse, na região `southamerica-east1` |
 | Secret Manager | credenciais do SGA, webhook do Discord, URL do healthcheck |
 | Conta de serviço `sga-pipeline` | identidade do job (dbt usa ADC/oauth com ela, sem chave em arquivo) |
@@ -74,7 +74,7 @@ gratuitas na maior parte).
 ## 4. Dead-man's switch (healthchecks.io)
 
 1. Crie uma conta gratuita em https://healthchecks.io e um check novo.
-2. **Schedule:** Cron `0 3 * * *`, timezone `America/Sao_Paulo`.
+2. **Schedule:** Cron `0 4 * * *`, timezone `America/Sao_Paulo`.
 3. **Grace time:** 7 horas (a execução pode durar até 6h).
 4. Configure a integração de notificação (e-mail e/ou Discord).
 5. Copie a **ping URL** — ela é um segredo (quem tem a URL pode marcar o check
@@ -148,7 +148,7 @@ gcloud run jobs execute sga-pipeline --region=southamerica-east1 --project=<PROJ
 ```
 
 `--wait` segura o terminal até o fim e devolve erro se a execução falhar.
-Também dá para disparar o agendamento como se fosse 03:00:
+Também dá para disparar o agendamento como se fosse 04:00:
 
 ```powershell
 gcloud scheduler jobs run sga-pipeline-daily --location=southamerica-east1 --project=<PROJECT_ID>

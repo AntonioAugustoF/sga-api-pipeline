@@ -14,7 +14,7 @@
       6. Secret Manager secrets, typed in interactively
       7. builds and pushes the image with Cloud Build
       8. Cloud Run Job (skipped with -InfraOnly)
-      9. Cloud Scheduler at 03:00 America/Sao_Paulo (skipped with -InfraOnly)
+      9. Cloud Scheduler at 04:00 America/Sao_Paulo (skipped with -InfraOnly)
      10. budget alert on the billing account (best effort)
 
     Secret values are read with Read-Host -AsSecureString and written to gcloud
@@ -239,14 +239,14 @@ Invoke-Cli gcloud @('run', 'jobs', 'deploy', $JobName, "--image=$image", "--regi
     '--cpu=2', '--memory=2Gi', "--set-secrets=$secrets", "--set-env-vars=$envVars") | Out-Null
 
 # ---------------------------------------------------------------------------
-Write-Step 'Cloud Scheduler (03:00 America/Sao_Paulo)'
+Write-Step 'Cloud Scheduler (04:00 America/Sao_Paulo)'
 # The scheduler's account may start this job and nothing else.
 Invoke-Cli gcloud @('run', 'jobs', 'add-iam-policy-binding', $JobName, "--region=$Region", "--project=$ProjectId",
     "--member=serviceAccount:$SchedulerSa", '--role=roles/run.invoker') | Out-Null
 
 $runUri = "https://run.googleapis.com/v2/projects/$ProjectId/locations/$Region/jobs/${JobName}:run"
 $schedulerArgs = @($SchedulerJobName, "--location=$Region", "--project=$ProjectId",
-    '--schedule=0 3 * * *', '--time-zone=America/Sao_Paulo', "--uri=$runUri", '--http-method=POST',
+    '--schedule=0 4 * * *', '--time-zone=America/Sao_Paulo', "--uri=$runUri", '--http-method=POST',
     "--oauth-service-account-email=$SchedulerSa", '--oauth-token-scope=https://www.googleapis.com/auth/cloud-platform',
     '--attempt-deadline=180s', '--max-retry-attempts=0')
 $verb = if (Test-Cli gcloud @('scheduler', 'jobs', 'describe', $SchedulerJobName, "--location=$Region", "--project=$ProjectId")) { 'update' } else { 'create' }

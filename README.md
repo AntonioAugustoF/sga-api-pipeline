@@ -51,7 +51,7 @@ flowchart LR
     MART --> ANA --> BI
 
     subgraph Ops["Orchestration & Observability"]
-        PF["Cloud Run Job<br/>Cloud Scheduler 03:00"]
+        PF["Cloud Run Job<br/>Cloud Scheduler 04:00"]
         AL["Discord alert<br/>on failure"]
         FR["healthchecks.io<br/>dead-man's switch"]
         CI["GitHub Actions<br/>pytest + dbt on push"]
@@ -514,7 +514,7 @@ keep restorable.
 ## Scheduling
 
 The pipeline runs unattended on Google Cloud: Cloud Scheduler starts the Cloud
-Run Job `sga-pipeline` at 03:00 (`America/Sao_Paulo`), which runs the image's
+Run Job `sga-pipeline` at 04:00 (`America/Sao_Paulo`), which runs the image's
 command once and exits:
 
 ```bash

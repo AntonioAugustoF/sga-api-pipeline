@@ -39,11 +39,34 @@ class Config:
     # identificador de conta pessoal e este repositório é público.
     DISCORD_ALERT_USER_ID = os.getenv("DISCORD_ALERT_USER_ID")
 
+    # ====================================
+    # 5. ETAPAS OPCIONAIS
+    # ====================================
+    # Reconsulta individual de boletos abertos (extract_invoice_lookups). Ligada
+    # por padrão. Desligada no notebook durante a execução em paralelo com a
+    # nuvem, para que só um dos dois some chamadas individuais à API.
+    INVOICE_LOOKUPS_ENABLED = os.getenv("INVOICE_LOOKUPS_ENABLED")
+
     REQUIRED_VARS: ClassVar[list[str]] = [
         "DB_NAME", "DB_USER", "DB_PASSWORD",
         "SYSTEM_USER", "SYSTEM_PASSWORD",
         "API_BASE_URL", "API_KEY",
     ]
+
+    @classmethod
+    def invoice_lookups_enabled(cls) -> bool:
+        """True unless INVOICE_LOOKUPS_ENABLED is 'false'. Anything but true/false raises.
+
+        A typo must not silently turn the step off, nor silently leave it on.
+        """
+        value = (cls.INVOICE_LOOKUPS_ENABLED or "").strip().lower()
+        if value in ("", "true"):
+            return True
+        if value == "false":
+            return False
+        raise RuntimeError(
+            f"INVOICE_LOOKUPS_ENABLED must be 'true' or 'false', got {cls.INVOICE_LOOKUPS_ENABLED!r}."
+        )
 
     @classmethod
     def validate(cls) -> None:

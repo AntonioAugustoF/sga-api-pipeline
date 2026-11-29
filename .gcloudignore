@@ -11,8 +11,8 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
-data/
-logs/
+/data/
+/logs/
 .env
 .env.*
 !.env.example
@@ -24,9 +24,9 @@ dbt/dbt_packages/
 .swarm/
 .agents/
 .vscode/
-deploy/
-tests/
-static/
+/deploy/
+/tests/
+/static/
 # Data dumps can carry personal data.
 *.sql
 !sql/**/*.sql

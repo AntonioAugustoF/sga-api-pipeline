@@ -9,7 +9,8 @@
       1. enables the APIs
       2. Artifact Registry repository for the image
       3. service accounts: sga-pipeline (runs the job) and sga-scheduler (starts it)
-      4. BigQuery datasets raw and analytics, in the region
+      4. BigQuery datasets raw, raw_guardian and analytics, in the region, and
+         the raw tables (payloads, batches) in each raw dataset
       5. least-privilege IAM
       6. Secret Manager secrets, typed in interactively
       7. builds and pushes the image with Cloud Build
@@ -37,8 +38,17 @@
 .PARAMETER UpdateSecrets
     Asks again for secrets that already have a value, to rotate them.
 
+.PARAMETER Empresas
+    Companies the job extracts, in order: company, guardian. Default company
+    only. Passed to the job as EMPRESAS. A company's SGA secrets are asked for,
+    and handed to the job, only when it is listed. Both raw datasets are
+    created regardless.
+
 .EXAMPLE
     .\deploy\gcp\setup.ps1 -ProjectId my-project -InfraOnly
+
+.EXAMPLE
+    .\deploy\gcp\setup.ps1 -ProjectId my-project -Empresas company,guardian
 #>
 [CmdletBinding()]
 param(
@@ -46,10 +56,13 @@ param(
     [string]$Region = 'southamerica-east1',
     [ValidateRange(0, 10000)][double]$BillingAlert = 1,
     [switch]$InfraOnly,
-    [switch]$UpdateSecrets
+    [switch]$UpdateSecrets,
+    [ValidateSet('company', 'guardian')][string[]]$Empresas = @('company')
 )
 
 . "$PSScriptRoot\common.ps1"
+
+Assert-Empresas -Empresas $Empresas
 
 $RepoRoot = (Resolve-Path "$PSScriptRoot\..\..").Path
 $RuntimeSa = Get-RuntimeSaEmail -ProjectId $ProjectId
@@ -68,7 +81,7 @@ Assert-Tool bq
 
 $account = Invoke-Cli gcloud @('config', 'get-value', 'account')
 if (-not $account) { throw 'No active gcloud account. Run: gcloud auth login' }
-Write-Host "Account: $account | Project: $ProjectId | Region: $Region"
+Write-Host "Account: $account | Project: $ProjectId | Region: $Region | Empresas: $($Empresas -join ',')"
 
 # ---------------------------------------------------------------------------
 Write-Step 'Enabling APIs'
@@ -107,9 +120,18 @@ foreach ($dataset in $Datasets) {
     }
 }
 
+# The raw tables, from the same versioned DDL infra/bq_raw_writer.py renders.
+# CREATE ... IF NOT EXISTS: a no-op on a dataset that already has them.
+$rawDdl = Get-Content -Raw -Encoding UTF8 (Join-Path $RepoRoot 'sql\ddl\bigquery\010_raw_schema.sql')
+$rawDdl = (($rawDdl -split "`r?`n") | Where-Object { $_ -notmatch '^\s*--' }) -join ' '
+foreach ($rawDataset in $RawDatasets.Values) {
+    $ddl = $rawDdl.Replace('__PROJECT__', $ProjectId).Replace('__DATASET__', $rawDataset).Replace('__LOCATION__', $Region)
+    Invoke-Cli bq @("--project_id=$ProjectId", "--location=$Region", 'query', '--nouse_legacy_sql', $ddl) | Out-Null
+}
+
 # ---------------------------------------------------------------------------
 Write-Step 'IAM (least privilege)'
-# Write access to the two datasets only, not to every dataset in the project.
+# Write access to the pipeline's datasets only, not to every dataset in the project.
 # GRANT is idempotent: granting a role already held is a no-op.
 foreach ($dataset in $Datasets) {
     $grant = 'GRANT `roles/bigquery.dataEditor` ON SCHEMA `{0}`.{1} TO ''serviceAccount:{2}''' -f $ProjectId, $dataset, $RuntimeSa
@@ -171,6 +193,10 @@ function Set-SecretValue {
 foreach ($envVar in $SecretMap.Keys) {
     $entry = $SecretMap[$envVar]
     $secret = $entry.Secret
+    if (-not (Test-SecretApplies -Entry $entry -Empresas $Empresas)) {
+        Write-Host "  $secret skipped: $($entry.Empresa) is not in -Empresas."
+        continue
+    }
 
     if (-not (Test-Cli gcloud @('secrets', 'describe', $secret, "--project=$ProjectId"))) {
         # Replicated only in the region: the credentials stay in Brazil with the data.
@@ -219,24 +245,28 @@ if ($InfraOnly) {
 
 # ---------------------------------------------------------------------------
 Write-Step 'Cloud Run Job'
-$secrets = Get-SecretEnvMapping -ProjectId $ProjectId
+$secrets = Get-SecretEnvMapping -ProjectId $ProjectId -Empresas $Empresas
+# Joined with ';' and passed with gcloud's ^;^ delimiter prefix below: EMPRESAS
+# itself holds commas, which the default delimiter would split.
 $envVars = @(
     "GCP_PROJECT=$ProjectId",
     "BQ_LOCATION=$Region",
-    'BQ_RAW_DATASET=raw',
+    "BQ_RAW_DATASET=$($RawDatasets['company'])",
+    "BQ_RAW_DATASET_GUARDIAN=$($RawDatasets['guardian'])",
+    "EMPRESAS=$($Empresas -join ',')",
     'RAW_TARGETS=bigquery',
     'DBT_TARGET=bq',
     "RUN_TIMEOUT_SECONDS=$RunTimeoutSeconds",
     'EXTRACTION_RETRIES=1',
     'EXTRACTION_RETRY_DELAY_SECONDS=600'
-) -join ','
+) -join ';'
 
 # `deploy` creates the job or updates it in place. Max retries 0: the runner
 # retries each extraction itself, and a whole-job retry would re-run the
 # extractions that had already landed and send a second alert.
 Invoke-Cli gcloud @('run', 'jobs', 'deploy', $JobName, "--image=$image", "--region=$Region", "--project=$ProjectId",
     "--service-account=$RuntimeSa", '--tasks=1', '--max-retries=0', "--task-timeout=$TaskTimeout",
-    '--cpu=2', '--memory=2Gi', "--set-secrets=$secrets", "--set-env-vars=$envVars") | Out-Null
+    '--cpu=2', '--memory=2Gi', "--set-secrets=$secrets", "--set-env-vars=^;^$envVars") | Out-Null
 
 # ---------------------------------------------------------------------------
 Write-Step 'Cloud Scheduler (04:00 America/Sao_Paulo)'

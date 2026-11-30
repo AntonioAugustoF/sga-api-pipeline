@@ -13,13 +13,21 @@
 
     Requires setup.ps1 to have run at least with -InfraOnly (image + secrets + service account).
 
+.PARAMETER Empresa
+    Whose SGA credentials to test: company (default) or guardian. Guardian's
+    secrets must exist (setup.ps1 -Empresas company,guardian).
+
 .EXAMPLE
     .\deploy\gcp\test_sga_login.ps1 -ProjectId my-project
+
+.EXAMPLE
+    .\deploy\gcp\test_sga_login.ps1 -ProjectId my-project -Empresa guardian
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][ValidatePattern('^[a-z][a-z0-9-]{4,28}[a-z0-9]$')][string]$ProjectId,
-    [string]$Region = 'southamerica-east1'
+    [string]$Region = 'southamerica-east1',
+    [ValidateSet('company', 'guardian')][string]$Empresa = 'company'
 )
 
 . "$PSScriptRoot\common.ps1"
@@ -27,13 +35,14 @@ param(
 Assert-Tool gcloud
 
 $image = Get-LatestImage -ProjectId $ProjectId -Region $Region
-$secrets = Get-SecretEnvMapping -ProjectId $ProjectId -SgaOnly
-Write-Host "Image: $image"
+# Only the tested company's SGA secrets (plus the shared base URL).
+$secrets = Get-SecretEnvMapping -ProjectId $ProjectId -Empresas @($Empresa) -SgaOnly
+Write-Host "Image: $image | Empresa: $Empresa"
 
 Invoke-Cli gcloud @('run', 'jobs', 'deploy', $LoginCheckJobName, "--image=$image", "--region=$Region",
     "--project=$ProjectId", "--service-account=$(Get-RuntimeSaEmail -ProjectId $ProjectId)",
     '--tasks=1', '--max-retries=0', '--task-timeout=300s', '--cpu=1', '--memory=512Mi',
-    '--command=python', '--args=-m,scripts.check_sga_login', "--set-secrets=$secrets") | Out-Null
+    '--command=python', "--args=-m,scripts.check_sga_login,$Empresa", "--set-secrets=$secrets") | Out-Null
 
 Write-Host "`nRunning $LoginCheckJobName (one SGA request)..." -ForegroundColor Cyan
 $previous = $ErrorActionPreference

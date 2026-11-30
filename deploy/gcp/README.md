@@ -10,8 +10,8 @@ execução. Não há servidor ligado entre uma noite e outra.
 | Artifact Registry `sga` | guarda a imagem do job |
 | Cloud Run Job `sga-pipeline` | roda extração → dbt build, 1 task, 2 vCPU / 2 GiB, timeout 6h15 |
 | Cloud Scheduler `sga-pipeline-daily` | dispara o job às 04:00 |
-| BigQuery `raw` e `analytics` | o data warehouse, na região `southamerica-east1` |
-| Secret Manager | credenciais do SGA, webhook do Discord, URL do healthcheck |
+| BigQuery `raw`, `raw_guardian` e `analytics` | o data warehouse, na região `southamerica-east1`: um raw por empresa, um analytics para todas |
+| Secret Manager | credenciais do SGA (de cada empresa), webhook do Discord, URL do healthcheck |
 | Conta de serviço `sga-pipeline` | identidade do job (dbt usa ADC/oauth com ela, sem chave em arquivo) |
 | Conta de serviço `sga-scheduler` | só pode disparar o job |
 | healthchecks.io | dead-man's switch: avisa quando a execução **não acontece** |
@@ -103,6 +103,12 @@ ficam em linha de comando, arquivo ou histórico do terminal.
 Com `-InfraOnly` ele para depois de publicar a imagem: ainda **não** cria o job
 do pipeline nem o agendamento.
 
+Ele também cria os datasets `raw`, `raw_guardian` e `analytics` e, em cada
+dataset raw, as tabelas `payloads` e `batches` (DDL versionada em
+`sql/ddl/bigquery/010_raw_schema.sql`, `CREATE ... IF NOT EXISTS`: no `raw`
+que já existe é um no-op). O `raw_guardian` é criado mesmo com a Guardian
+desligada, para que ligá-la depois seja só trocar `-Empresas`.
+
 > Na primeira chamada o `bq` pode pedir para inicializar o `.bigqueryrc`;
 > responda e rode o script de novo.
 
@@ -119,6 +125,13 @@ Ele cria um job separado (`sga-login-check`) com a mesma imagem e só os
 segredos do SGA, e roda `python -m scripts.check_sga_login`: **uma** requisição
 de autenticação, sem retry, nada extraído ou gravado. O log mostra o IP de
 saída e o resultado.
+
+Para testar as credenciais da Guardian (os segredos dela precisam existir,
+veja a seção 10):
+
+```powershell
+.\deploy\gcp\test_sga_login.ps1 -ProjectId <PROJECT_ID> -Empresa guardian
+```
 
 - **Aceitou:** siga para o passo 7.
 - **HTTP 401/403 de allow-list:** o IP de saída do Cloud Run **não é fixo**.
@@ -175,13 +188,65 @@ Só erros: acrescente `AND severity>=ERROR` ao filtro. No console:
 **Cloud Run → Jobs → sga-pipeline → Logs**. Ao final de cada execução há um
 resumo por etapa (`Run summary`: etapa, status, tentativas, duração).
 
+## 10. Segunda empresa (Guardian)
+
+O pipeline extrai mais de um SGA da Hinova na mesma execução. Cada empresa
+tem credenciais próprias e o seu próprio dataset raw, com o mesmo layout; os
+códigos de uma não têm relação com os da outra (o `codigo_veiculo` 1234 da
+Guardian não é o 1234 da Company). No `analytics` as tabelas trazem a coluna
+`empresa` (`company` ou `guardian`).
+
+Multiempresa é **só BigQuery**: com `guardian` em `EMPRESAS`, o pipeline recusa
+`RAW_TARGETS` com `postgres` e `DBT_TARGET` diferente de `bq` logo na
+validação da configuração.
+
+### Variáveis de ambiente
+
+| Variável | Onde | Padrão | Uso |
+|---|---|---|---|
+| `EMPRESAS` | env do job (`-Empresas`) | `company` | lista, na ordem de execução: `company`, `guardian`. Nome desconhecido, repetido ou lista vazia derruba a execução |
+| `BQ_RAW_DATASET` | env do job | `raw` | raw da Company (o de produção, inalterado) |
+| `BQ_RAW_DATASET_GUARDIAN` | env do job | `raw_guardian` | raw da Guardian; não pode ser igual ao da Company |
+| `GUARDIAN_API_KEY` | segredo `sga-guardian-api-key` | — | obrigatória com a Guardian ligada |
+| `GUARDIAN_SYSTEM_USER` | segredo `sga-guardian-system-user` | — | obrigatória com a Guardian ligada |
+| `GUARDIAN_SYSTEM_PASSWORD` | segredo `sga-guardian-system-password` | — | obrigatória com a Guardian ligada |
+| `GUARDIAN_API_BASE_URL` | segredo `sga-guardian-api-base-url` | `API_BASE_URL` | opcional; só se o host da Guardian for outro |
+
+`API_BASE_URL` é compartilhada. As credenciais da Guardian **nunca** caem para
+as da Company: faltando uma, a execução falha dizendo qual. Para rodar
+localmente, acrescente as mesmas variáveis ao seu `.env`.
+
+### Ligar a Guardian
+
+```powershell
+.\deploy\gcp\setup.ps1 -ProjectId <PROJECT_ID> -Empresas company,guardian
+```
+
+O script pede os três segredos da Guardian (e, opcional, a URL própria), dá à
+conta de serviço acesso a cada um, e publica o job com
+`EMPRESAS=company,guardian`. Sem `-Empresas` (padrão `company`) os segredos da
+Guardian não são pedidos nem entregues ao job, e a execução é a de antes.
+
+Ordem recomendada: modelos do dbt com a coluna `empresa` já publicados (a
+reconciliação de boletos filtra `fact_invoices_base` por `empresa`), depois
+`test_sga_login.ps1 -Empresa guardian`, depois o `setup.ps1` acima, depois uma
+execução manual (passo 8).
+
 ## Comportamento do runner
 
+- As empresas rodam em sequência, na ordem de `EMPRESAS`: todas as extrações
+  da primeira, depois todas da segunda — nunca em paralelo, porque a API do
+  SGA bloqueia o token numa rajada. Cada empresa autentica com as próprias
+  credenciais e grava no próprio raw.
+- As etapas levam o nome da empresa (`company:extract-vehicles`,
+  `guardian:extract-invoice-lookups`); o resumo, o alerta do Discord e o
+  corpo do healthcheck dizem em qual empresa a falha aconteceu.
 - Cada extração roda isolada; uma falha não impede as outras. Cada uma tem
   **1 retry após 10 min** (`EXTRACTION_RETRIES`, `EXTRACTION_RETRY_DELAY_SECONDS`).
-- O dbt só roda se todas as extrações independentes chegaram.
-- A reconciliação de boletos (`invoice-lookups`) roda depois, sem retry, não
-  bloqueia o dbt e falha a execução depois dele.
+- O dbt roda **uma vez**, para todas as empresas, e só se todas as extrações
+  independentes de todas as empresas chegaram.
+- A reconciliação de boletos (`invoice-lookups`) roda depois, uma por
+  empresa, sem retry, não bloqueia o dbt e falha a execução depois dele.
 - Timeout total de 6h (`RUN_TIMEOUT_SECONDS`); o do Cloud Run é 6h15 só como
   rede de segurança, para o runner sempre conseguir alertar antes de ser morto.
 - **Max retries do job = 0**: quem repete é o runner, por extração. Um retry

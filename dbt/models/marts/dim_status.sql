@@ -85,7 +85,15 @@ select
     -- grupo: an unknown status is never silently counted as 'outros'.
     s.situacao_base,
     cast(g.grupo as {{ sql_type('text') }}) as grupo,
-    cast(g.na_carteira as {{ sql_type('boolean') }}) as na_carteira,
+    -- Business rule (defined 2026-11-30): in company, every status carrying a
+    -- ' - (migrado...)' suffix is left out of the closings, whatever its base.
+    -- Guardian's migrated statuses keep the seed's value.
+    cast(
+        case
+            when s.empresa = 'company' and s.origem_migrada then false
+            else g.na_carteira
+        end as {{ sql_type('boolean') }}
+    ) as na_carteira,
     cast(s.origem_migrada as {{ sql_type('boolean') }}) as origem_migrada,
 
     s.cor_linha,

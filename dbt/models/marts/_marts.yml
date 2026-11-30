@@ -186,7 +186,10 @@ models:
           seeds/situacao_grupos.csv: add it there. Never defaulted to 'outros'.
         tests: [not_null]
       - name: na_carteira
-        description: Whether the status counts in the active portfolio (provisional definition).
+        description: >
+          Whether the status counts in the active portfolio (provisional definition,
+          from seeds/situacao_grupos.csv). Rule defined 2026-11-30: in company every
+          ' - (migrado...)' status is false, whatever its base.
         tests: [not_null]
       - name: origem_migrada
         description: The description carries a ' - (migrado...)' suffix.
@@ -208,6 +211,7 @@ unit_tests:
           - {empresa: guardian, codigo_situacao: '12', descricao_situacao: 'INADIMPLENTE - COMPANY'}
           - {empresa: company, codigo_situacao: '27', descricao_situacao: 'ativo - (migrado guardian car)'}
           - {empresa: company, codigo_situacao: '11', descricao_situacao: 'inadimplente -(migrado)'}
+          - {empresa: guardian, codigo_situacao: '24', descricao_situacao: 'INADIMPLENTE - (MIGRADO)'}
           - {empresa: guardian, codigo_situacao: '15', descricao_situacao: 'pausa com boleto - company'}
           - {empresa: company, codigo_situacao: '29', descricao_situacao: 'migração - guardian - (migrado)'}
           - {empresa: company, codigo_situacao: '15', descricao_situacao: ' pendente  -  pós venda '}
@@ -222,8 +226,9 @@ unit_tests:
     expect:
       rows:
         - {empresa: guardian, codigo_situacao: '12', situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true, origem_migrada: false}
-        - {empresa: company, codigo_situacao: '27', situacao_base: 'ativo', grupo: 'ativo', na_carteira: true, origem_migrada: true}
-        - {empresa: company, codigo_situacao: '11', situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true, origem_migrada: true}
+        - {empresa: company, codigo_situacao: '27', situacao_base: 'ativo', grupo: 'ativo', na_carteira: false, origem_migrada: true}
+        - {empresa: company, codigo_situacao: '11', situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: false, origem_migrada: true}
+        - {empresa: guardian, codigo_situacao: '24', situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true, origem_migrada: true}
         - {empresa: guardian, codigo_situacao: '15', situacao_base: 'pausa com boleto', grupo: 'pausa', na_carteira: true, origem_migrada: false}
         - {empresa: company, codigo_situacao: '29', situacao_base: 'migração - guardian', grupo: 'migracao', na_carteira: false, origem_migrada: true}
         - {empresa: company, codigo_situacao: '15', situacao_base: 'pendente - pós venda', grupo: 'pendente', na_carteira: false, origem_migrada: false}

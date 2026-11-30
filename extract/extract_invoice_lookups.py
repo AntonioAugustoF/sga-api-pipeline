@@ -113,18 +113,17 @@ CANDIDATES_BIGQUERY_SQL = """
       and not exists (select 1 from latest_delinquency d where d.codigo_boleto = f.codigo_boleto)
     order by f.codigo_boleto
 """
-ANALYTICS_DATASET = "analytics"
-
 
 def _find_candidates_bigquery(empresa: Empresa) -> dict[str, str]:
     # Imported here so a PostgreSQL-only run never needs the Google library.
     from google.api_core.exceptions import NotFound
     from google.cloud import bigquery
 
-    from infra.bq_raw_writer import dataset_id, get_bigquery_client
+    from infra.bq_raw_writer import _DATASET_RE, _validated, dataset_id, get_bigquery_client
 
     client = get_bigquery_client()
-    analytics = f"{client.project}.{ANALYTICS_DATASET}"
+    # The same dataset dbt builds, validated like every identifier that reaches SQL text.
+    analytics = f"{client.project}.{_validated('BQ_ANALYTICS_DATASET', config.BQ_ANALYTICS_DATASET, _DATASET_RE)}"
     try:
         client.get_table(f"{analytics}.fact_invoices_base")
     except NotFound:

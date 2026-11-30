@@ -89,6 +89,9 @@ class Config:
     # Raw da Company. O da Guardian é outro dataset, com o mesmo layout.
     BQ_RAW_DATASET = _env("BQ_RAW_DATASET", "raw")
     BQ_RAW_DATASET_GUARDIAN = _env("BQ_RAW_DATASET_GUARDIAN", "raw_guardian")
+    # The dataset dbt builds (dbt/profiles.yml reads the same variable). Read here
+    # by the invoice lookups, which select their candidates from the warehouse.
+    BQ_ANALYTICS_DATASET = _env("BQ_ANALYTICS_DATASET", "analytics")
     BQ_LOCATION = _env("BQ_LOCATION", "southamerica-east1")
 
     # O warehouse que o dbt constrói: "dev" é o PostgreSQL, "bq" o BigQuery.

@@ -246,27 +246,39 @@ if ($InfraOnly) {
 # ---------------------------------------------------------------------------
 Write-Step 'Cloud Run Job'
 $secrets = Get-SecretEnvMapping -ProjectId $ProjectId -Empresas $Empresas
-# Joined with ';' and passed with gcloud's ^;^ delimiter prefix below: EMPRESAS
-# itself holds commas, which the default delimiter would split.
-$envVars = @(
-    "GCP_PROJECT=$ProjectId",
-    "BQ_LOCATION=$Region",
-    "BQ_RAW_DATASET=$($RawDatasets['company'])",
-    "BQ_RAW_DATASET_GUARDIAN=$($RawDatasets['guardian'])",
-    "EMPRESAS=$($Empresas -join ',')",
-    'RAW_TARGETS=bigquery',
-    'DBT_TARGET=bq',
-    "RUN_TIMEOUT_SECONDS=$RunTimeoutSeconds",
-    'EXTRACTION_RETRIES=1',
-    'EXTRACTION_RETRY_DELAY_SECONDS=600'
-) -join ';'
+# Passed as a YAML file, not --set-env-vars: EMPRESAS holds commas, which
+# gcloud's default delimiter splits, and its ^;^ alternative does not survive
+# the trip to gcloud.cmd, because cmd.exe consumes the carets as escapes.
+$envVars = [ordered]@{
+    GCP_PROJECT                    = $ProjectId
+    BQ_LOCATION                    = $Region
+    BQ_RAW_DATASET                 = $RawDatasets['company']
+    BQ_RAW_DATASET_GUARDIAN        = $RawDatasets['guardian']
+    EMPRESAS                       = $Empresas -join ','
+    RAW_TARGETS                    = 'bigquery'
+    DBT_TARGET                     = 'bq'
+    RUN_TIMEOUT_SECONDS            = "$RunTimeoutSeconds"
+    EXTRACTION_RETRIES             = '1'
+    EXTRACTION_RETRY_DELAY_SECONDS = '600'
+}
+# Every value is a plain identifier or number; single-quoted so YAML keeps them as strings.
+foreach ($value in $envVars.Values) {
+    if ($value -notmatch '^[A-Za-z0-9_.,:-]+$') { throw "Unexpected character in job env value '$value'." }
+}
+$envFile = Join-Path ([IO.Path]::GetTempPath()) ("sga-job-env-{0}.yaml" -f [guid]::NewGuid())
+($envVars.GetEnumerator() | ForEach-Object { "$($_.Key): '$($_.Value)'" }) -join "`n" |
+    Set-Content -Path $envFile -Encoding ascii
 
 # `deploy` creates the job or updates it in place. Max retries 0: the runner
 # retries each extraction itself, and a whole-job retry would re-run the
 # extractions that had already landed and send a second alert.
-Invoke-Cli gcloud @('run', 'jobs', 'deploy', $JobName, "--image=$image", "--region=$Region", "--project=$ProjectId",
-    "--service-account=$RuntimeSa", '--tasks=1', '--max-retries=0', "--task-timeout=$TaskTimeout",
-    '--cpu=2', '--memory=2Gi', "--set-secrets=$secrets", "--set-env-vars=^;^$envVars") | Out-Null
+try {
+    Invoke-Cli gcloud @('run', 'jobs', 'deploy', $JobName, "--image=$image", "--region=$Region", "--project=$ProjectId",
+        "--service-account=$RuntimeSa", '--tasks=1', '--max-retries=0', "--task-timeout=$TaskTimeout",
+        '--cpu=2', '--memory=2Gi', "--set-secrets=$secrets", "--env-vars-file=$envFile") | Out-Null
+} finally {
+    Remove-Item -Path $envFile -Force -ErrorAction SilentlyContinue
+}
 
 # ---------------------------------------------------------------------------
 Write-Step 'Cloud Scheduler (04:00 America/Sao_Paulo)'

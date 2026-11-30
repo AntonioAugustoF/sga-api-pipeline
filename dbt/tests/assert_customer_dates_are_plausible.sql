@@ -1,6 +1,6 @@
 -- Source data carries typed-in dates that are impossible: birth years such as
 -- 2972, 7973 and 9975, and birth dates in the future that produce a negative
--- age. Thirty customers are affected today.
+-- age. Thirty company customers are affected today.
 --
 -- The pandas path made these invisible rather than fixing them. pandas'
 -- datetime64[ns] only spans 1677 to 2262, so to_datetime(errors="coerce")
@@ -10,8 +10,8 @@
 -- value quietly turned into NULL cannot.
 --
 -- The thresholds hold the line at what is known: these do not fail the build,
--- but a thirty-first case does.
-{{ config(error_if = '>30', warn_if = '>0') }}
+-- but one more case than the known baselines (macros/known_issues.sql) does.
+{{ config(error_if = '>' ~ known_issue_limit('customer_dates'), warn_if = '>0') }}
 
 select
     empresa,

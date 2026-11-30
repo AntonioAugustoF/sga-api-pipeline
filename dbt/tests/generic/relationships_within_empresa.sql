@@ -26,10 +26,11 @@ with child as (
 
 select child.empresa, child.codigo
 from child
-where not exists (
-    select 1 from parent
-    where parent.empresa = child.empresa
-      and parent.codigo = child.codigo
-)
+-- An anti-join, not NOT EXISTS: BigQuery rejects correlated subqueries over
+-- other tables once the source is a union of companies.
+left join (select distinct empresa, codigo from parent) as matched
+    on matched.empresa = child.empresa
+   and matched.codigo = child.codigo
+where matched.codigo is null
 
 {% endtest %}

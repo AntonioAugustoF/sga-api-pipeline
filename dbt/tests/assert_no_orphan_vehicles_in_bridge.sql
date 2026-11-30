@@ -1,4 +1,4 @@
-{{ config(error_if = '>1' )}}
+{{ config(error_if = '>' ~ known_issue_limit('orphan_vehicles')) }}
 
 -- Any vehicle being charged must exist on dimension. An orphan is
 -- a revenue which no volunteer receive — because of this the days 19/20/21

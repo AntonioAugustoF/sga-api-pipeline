@@ -13,7 +13,7 @@
 -- that backlog warns instead of failing the nightly build. Lower it once the
 -- warning has gone quiet: a count growing past it means the reconciliation
 -- itself stopped working.
-{{ config(warn_if = '>0', error_if = '>1500') }}
+{{ config(warn_if = '>0', error_if = '>' ~ known_issue_limit('open_invoices')) }}
 
 with open_today as (
 
@@ -27,9 +27,10 @@ with open_today as (
 
 select f.empresa, f.codigo_boleto
 from facts f
+-- An anti-join, not NOT EXISTS: BigQuery rejects correlated subqueries over
+-- other tables once the source is a union of companies.
+left join (select distinct empresa, codigo_boleto from open_today) as o
+    on o.empresa = f.empresa
+   and o.codigo_boleto = f.codigo_boleto
 where f.codigo_situacao_boleto = '2'
-  and not exists (
-      select 1 from open_today o
-      where o.empresa = f.empresa
-        and o.codigo_boleto = f.codigo_boleto
-  )
+  and o.codigo_boleto is null

@@ -78,18 +78,21 @@ with listing as (
 
     -- Invoices to correct that the listing did not bring: start from the row
     -- already stored. Its _extracted_at is replaced by the lookup's below.
-    select {{ listing_columns | join(', ') }}, {{ typed_null('timestamptz') }} as _extracted_at
+    select
+        {%- for col in listing_columns %} stored.{{ col }},{% endfor %}
+        {{ typed_null('timestamptz') }} as _extracted_at
     -- Matched on (empresa, codigo_boleto): a lookup of one company must never
-    -- pull in the other company's invoice with the same code.
+    -- pull in the other company's invoice with the same code. Written as a
+    -- semi-join and an anti-join rather than EXISTS / NOT EXISTS: BigQuery
+    -- rejects correlated subqueries over other tables it cannot de-correlate.
     from {{ this }} as stored
-    where exists (
-        select 1 from lookups l
-        where l.empresa = stored.empresa and l.codigo_boleto = stored.codigo_boleto
-    )
-      and not exists (
-        select 1 from listing li
-        where li.empresa = stored.empresa and li.codigo_boleto = stored.codigo_boleto
-    )
+    inner join (select distinct empresa, codigo_boleto from lookups) as looked_up
+        on looked_up.empresa = stored.empresa
+       and looked_up.codigo_boleto = stored.codigo_boleto
+    left join (select distinct empresa, codigo_boleto from listing) as listed
+        on listed.empresa = stored.empresa
+       and listed.codigo_boleto = stored.codigo_boleto
+    where listed.codigo_boleto is null
     {% endif %}
 
 ), invoices as (

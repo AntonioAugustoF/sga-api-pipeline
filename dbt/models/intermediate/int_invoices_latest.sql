@@ -28,8 +28,9 @@ union all
 
 select d.*
 from delinquency d
-where not exists (
-    select 1 from invoices i
-    where i.empresa = d.empresa
-      and i.codigo_boleto = d.codigo_boleto
-)
+-- An anti-join, not NOT EXISTS: BigQuery rejects correlated subqueries over
+-- other tables once the source is a union of companies.
+left join (select distinct empresa, codigo_boleto from invoices) as listed
+    on listed.empresa = d.empresa
+   and listed.codigo_boleto = d.codigo_boleto
+where listed.codigo_boleto is null

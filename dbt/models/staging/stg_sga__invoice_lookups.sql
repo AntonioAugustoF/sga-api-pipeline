@@ -18,14 +18,14 @@
 
 with latest_batch as (
 
-    select payload, _extracted_at, empresa
+    select raw_rows.payload, raw_rows._extracted_at, raw_rows.empresa
     from {{ sga_raw_latest_batch('invoice_lookups') }} as raw_rows
     -- Each company's lookups against that company's own latest invoice batch.
-    where raw_rows._extracted_at > (
-        select latest_invoices.max_extracted_at
-        from {{ sga_raw_max_extracted_at('invoices') }} as latest_invoices
-        where latest_invoices.empresa = raw_rows.empresa
-    )
+    -- A join, not a correlated subquery: BigQuery rejects those over other
+    -- tables. A company with no invoice batch yet has no lookups to apply.
+    inner join {{ sga_raw_max_extracted_at('invoices') }} as latest_invoices
+        on latest_invoices.empresa = raw_rows.empresa
+    where raw_rows._extracted_at > latest_invoices.max_extracted_at
 
 )
 

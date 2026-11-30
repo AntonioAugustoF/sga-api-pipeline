@@ -45,19 +45,20 @@ with current_batch as (
 
     -- Codes the API no longer returns: kept as stored, re-harmonised below.
     select
-        empresa,
-        codigo_situacao,
-        descricao_situacao,
-        cor_linha,
-        cor_fonte,
-        situacao_ativa,
-        data_referencia
+        stored.empresa,
+        stored.codigo_situacao,
+        stored.descricao_situacao,
+        stored.cor_linha,
+        stored.cor_fonte,
+        stored.situacao_ativa,
+        stored.data_referencia
     from {{ this }} as stored
-    where not exists (
-        select 1 from current_batch c
-        where c.empresa = stored.empresa
-          and c.codigo_situacao = stored.codigo_situacao
-    )
+    -- An anti-join, not NOT EXISTS: BigQuery rejects correlated subqueries
+    -- over other tables once the source is a union of companies.
+    left join (select distinct empresa, codigo_situacao from current_batch) as current_codes
+        on current_codes.empresa = stored.empresa
+       and current_codes.codigo_situacao = stored.codigo_situacao
+    where current_codes.codigo_situacao is null
     {% endif %}
 
 ), harmonised as (

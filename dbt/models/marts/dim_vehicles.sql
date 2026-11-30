@@ -48,6 +48,15 @@ with versions as (
     -- source stopped returning entirely.
     select * from {{ ref('stg_sga__vehicles') }}
 
+), statuses as (
+
+    -- The status grouping of each version, so a report can filter the portfolio
+    -- without joining dim_status itself. Taken from the version's own
+    -- codigo_situacao, which the snapshot versions: a closed version keeps the
+    -- grupo of the status it had then.
+    select empresa, codigo_situacao, grupo, na_carteira
+    from {{ ref('dim_status') }}
+
 )
 
 select
@@ -99,6 +108,8 @@ select
     a.email,
     v.codigo_situacao,
     a.descricao_situacao,
+    st.grupo,
+    st.na_carteira,
     a.data_cadastro,
     v.data_contrato,
     v.codigo_voluntario,
@@ -133,3 +144,6 @@ from versions v
 left join current_attributes a
     on a.empresa = v.empresa
    and a.codigo_veiculo = v.codigo_veiculo
+left join statuses st
+    on st.empresa = v.empresa
+   and st.codigo_situacao = v.codigo_situacao

@@ -52,6 +52,14 @@ models:
               arguments:
                 to: ref('dim_status')
                 field: codigo_situacao
+      - name: grupo
+        description: >
+          dim_status.grupo of this version's codigo_situacao. Versioned with it:
+          a closed version keeps the group of the status it had then.
+      - name: na_carteira
+        description: >
+          dim_status.na_carteira of this version's codigo_situacao. To count the
+          portfolio today: vigente and na_carteira.
       - name: valido_de
         description: >
           The first version of a key starts at 1900-01-01 so that facts

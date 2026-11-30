@@ -11,7 +11,7 @@ import extract.extract_invoice_lookups as lookups
 from extract.extract_statuses import run_status_extraction
 from infra import bq_raw_writer, raw_writer
 from infra.authenticator import authenticate_user
-from infra.config import Config, config
+from infra.config import Config
 from infra.empresa import Empresa, configured_empresas, load_empresa
 from tests.empresas import COMPANY_CTX, GUARDIAN_CTX
 
@@ -26,18 +26,6 @@ GUARDIAN_ENV = {
     "GUARDIAN_SYSTEM_USER": "guardian-user",
     "GUARDIAN_SYSTEM_PASSWORD": "guardian-pw",
 }
-
-
-@pytest.fixture(autouse=True)
-def _no_instance_shadows(monkeypatch):
-    """Reads go through the class attributes these tests patch.
-
-    Other test modules monkeypatch attributes on the `config` instance; undoing
-    that leaves an instance attribute behind that shadows the class value. Here
-    they are removed for the duration of each test.
-    """
-    for name in list(vars(config)):
-        monkeypatch.delattr(config, name)
 
 
 @pytest.fixture

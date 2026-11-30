@@ -18,13 +18,19 @@
 
 with latest_batch as (
 
-    select payload, _extracted_at
+    select payload, _extracted_at, empresa
     from {{ sga_raw_latest_batch('invoice_lookups') }} as raw_rows
-    where _extracted_at > {{ sga_raw_max_extracted_at('invoices') }}
+    -- Each company's lookups against that company's own latest invoice batch.
+    where raw_rows._extracted_at > (
+        select latest_invoices.max_extracted_at
+        from {{ sga_raw_max_extracted_at('invoices') }} as latest_invoices
+        where latest_invoices.empresa = raw_rows.empresa
+    )
 
 )
 
 select
+    empresa,
     {{ clean_json_string('codigo_boleto') }}               as codigo_boleto,
     {{ clean_json_string('codigo_situacao_boleto') }}      as codigo_situacao_boleto,
     {{ clean_json_string('descricao_situacao_boleto') }}   as descricao_situacao_boleto,

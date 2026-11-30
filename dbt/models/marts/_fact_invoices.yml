@@ -3,23 +3,41 @@ version: 2
 models:
   - name: fact_invoices_base
     description: >
-      Accumulated invoices, one row per codigo_boleto, merged from each night's
+      Accumulated invoices, one row per (empresa, codigo_boleto), merged from each night's
       listing batch and corrected by the status lookups. Read it through
       fact_invoices, which adds the aging measures.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_boleto']
     columns:
+      - name: empresa
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_boleto
         data_tests:
-          - unique
           - not_null
 
   - name: fact_invoices
     description: >
       fact_invoices_base plus dias_em_atraso and faixa_atraso, computed when the
       view is read so they never freeze.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_boleto']
     columns:
+      - name: empresa
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_boleto
         data_tests:
-          - unique
           - not_null
 
 unit_tests:

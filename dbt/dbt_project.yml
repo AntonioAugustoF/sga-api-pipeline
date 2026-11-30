@@ -4,6 +4,7 @@ profile: sga
 
 model-paths: ["models"]
 test-paths: ["tests"]
+seed-paths: ["seeds"]
 
 # Future models are made on schema 'analytics'. The 'public' schema is written
 # by Python pipeline and here its just readed as source — the dbt never materializes

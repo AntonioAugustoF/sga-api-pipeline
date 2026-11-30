@@ -3,24 +3,97 @@
 -- Incremental for the reason spelled out in dim_regionals: the legacy path
 -- accumulates and never deletes, so rebuilding from current state would drop
 -- whatever the API stops returning.
+--
+-- One row per (empresa, codigo_situacao): each company has its own status
+-- codes. situacao_base, grupo and na_carteira harmonise them for reporting
+-- across companies (macros/situacao_base.sql, seeds/situacao_grupos.csv).
+--
+-- The harmonised columns are a function of the description and of the seed,
+-- not of the batch, so every stored row is recomputed on each run rather than
+-- only the codes in today's batch: a status the API stopped returning still
+-- gets its grupo, and a change to the seed reaches every row. The table holds
+-- a few dozen rows, so re-merging all of them costs nothing.
 {{
     config(
         materialized = 'incremental',
-        unique_key = 'codigo_situacao',
+        unique_key = ['empresa', 'codigo_situacao'],
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        pre_hook = ["{{ assert_empresa_populated() }}"],
     )
 }}
 
+with current_batch as (
+
+    select
+        empresa,
+        codigo_situacao,
+        descricao_situacao,
+        cor_linha,
+        cor_fonte,
+        situacao_ativa,
+        {{ local_date('_extracted_at') }} as data_referencia
+    from {{ ref('stg_sga__statuses') }}
+
+), statuses as (
+
+    select * from current_batch
+
+    {% if is_incremental() %}
+    union all
+
+    -- Codes the API no longer returns: kept as stored, re-harmonised below.
+    select
+        empresa,
+        codigo_situacao,
+        descricao_situacao,
+        cor_linha,
+        cor_fonte,
+        situacao_ativa,
+        data_referencia
+    from {{ this }} as stored
+    where not exists (
+        select 1 from current_batch c
+        where c.empresa = stored.empresa
+          and c.codigo_situacao = stored.codigo_situacao
+    )
+    {% endif %}
+
+), harmonised as (
+
+    select
+        *,
+        cast({{ situacao_base('descricao_situacao') }} as {{ sql_type('text') }}) as situacao_base,
+        {{ situacao_origem_migrada('descricao_situacao') }} as origem_migrada
+    from statuses
+
+), grupos as (
+
+    select situacao_base, grupo, na_carteira
+    from {{ ref('situacao_grupos') }}
+
+)
+
 select
-    codigo_situacao,
-    descricao_situacao,
-    cor_linha,
-    cor_fonte,
-    situacao_ativa,
+    s.empresa,
+    s.codigo_situacao,
+    s.descricao_situacao,
+
+    -- Null when the base is not in the seed, which fails the not_null test on
+    -- grupo: an unknown status is never silently counted as 'outros'.
+    s.situacao_base,
+    cast(g.grupo as {{ sql_type('text') }}) as grupo,
+    cast(g.na_carteira as {{ sql_type('boolean') }}) as na_carteira,
+    cast(s.origem_migrada as {{ sql_type('boolean') }}) as origem_migrada,
+
+    s.cor_linha,
+    s.cor_fonte,
+    s.situacao_ativa,
 
     {{ dbt.current_timestamp() }} as criado_em,
-    {{ local_date('_extracted_at') }} as data_referencia
+    s.data_referencia
 
-from {{ ref('stg_sga__statuses') }}
+from harmonised s
+left join grupos g
+    on g.situacao_base = s.situacao_base

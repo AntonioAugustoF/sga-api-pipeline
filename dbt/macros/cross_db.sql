@@ -12,7 +12,7 @@
       per row. BigQuery stores each distinct payload once (raw.payloads) plus a
       manifest of the rows of each batch (raw.batches); see
       sql/ddl/bigquery/010_raw_schema.sql. The macros below rebuild the same
-      (payload, _extracted_at) rows from either.
+      (payload, _extracted_at, empresa) rows from either.
     * the local day. PostgreSQL's session runs in America/Sao_Paulo, so
       current_date is local; BigQuery's is UTC, so it is pinned explicitly.
 -#}
@@ -20,31 +20,47 @@
 
 {# ---------------------------------------------------------------- raw ---- #}
 
+{#-
+  Every raw macro returns (payload, _extracted_at, empresa): the rows of each
+  enabled company (sga_empresas, macros/empresas.sql), unioned, with empresa
+  as a literal. A company's rows only ever come from its own raw dataset, and
+  "latest batch" is the latest batch OF THAT COMPANY: the two extractions run
+  at different times, so a max(_extracted_at) taken across companies would
+  silently drop whichever company landed first.
+
+  PostgreSQL is the legacy, single-company warehouse: its rows are company's,
+  and asking it for any other company is a compiler error rather than an
+  empty union.
+-#}
+
 {% macro sga_raw_rows(entity) %}
     {{ return(adapter.dispatch('sga_raw_rows')(entity)) }}
 {% endmacro %}
 
-{#- Every row ever landed for the entity: (payload, _extracted_at). Rendered as a
-    parenthesised subquery with its own CTEs, never as `source alias`: under
-    dbt build --empty a source renders as an already-aliased subquery. -#}
+{#- Every row ever landed for the entity. Rendered as a parenthesised subquery
+    with its own subqueries, never as `source alias`: under dbt build --empty a
+    source renders as an already-aliased subquery. -#}
 {% macro default__sga_raw_rows(entity) %}
-    (select payload, _extracted_at from {{ source('sga', entity) }})
+    {%- do sga_assert_postgres_empresas() -%}
+    (select payload, _extracted_at, 'company' as empresa from {{ source('sga', entity) }})
 {% endmacro %}
 
 {% macro bigquery__sga_raw_rows(entity) %}
     (
-        with manifest as (
+    {%- for empresa in sga_empresas() %}
+        select p.payload, m._extracted_at, '{{ empresa }}' as empresa
+        from (
             select payload_hash, _extracted_at
-            from {{ source('sga', 'batches') }}
+            from {{ sga_raw_source(empresa, 'batches') }}
             where entity = '{{ entity }}'
-        ), payloads as (
+        ) m
+        join (
             select payload_hash, payload
-            from {{ source('sga', 'payloads') }}
+            from {{ sga_raw_source(empresa, 'payloads') }}
             where entity = '{{ entity }}'
-        )
-        select p.payload, m._extracted_at
-        from manifest m
-        join payloads p on p.payload_hash = m.payload_hash
+        ) p on p.payload_hash = m.payload_hash
+        {% if not loop.last %}union all{% endif %}
+    {%- endfor %}
     )
 {% endmacro %}
 
@@ -53,30 +69,36 @@
     {{ return(adapter.dispatch('sga_raw_latest_batch')(entity)) }}
 {% endmacro %}
 
-{#- The rows of the most recent batch only. -#}
+{#- The rows of each company's most recent batch only. -#}
 {% macro default__sga_raw_latest_batch(entity) %}
+    {%- do sga_assert_postgres_empresas() -%}
     (
-        select payload, _extracted_at
+        select payload, _extracted_at, 'company' as empresa
         from {{ source('sga', entity) }}
         where _extracted_at = (select max(_extracted_at) from {{ source('sga', entity) }})
     )
 {% endmacro %}
 
+{#- The window max runs inside each company's own arm of the union, over that
+    company's dataset only: it is that company's latest batch, never the
+    latest across companies. -#}
 {% macro bigquery__sga_raw_latest_batch(entity) %}
     (
-        with manifest as (
+    {%- for empresa in sga_empresas() %}
+        select p.payload, m._extracted_at, '{{ empresa }}' as empresa
+        from (
             select payload_hash, _extracted_at
-            from {{ source('sga', 'batches') }}
+            from {{ sga_raw_source(empresa, 'batches') }}
             where entity = '{{ entity }}'
             qualify _extracted_at = max(_extracted_at) over ()
-        ), payloads as (
+        ) m
+        join (
             select payload_hash, payload
-            from {{ source('sga', 'payloads') }}
+            from {{ sga_raw_source(empresa, 'payloads') }}
             where entity = '{{ entity }}'
-        )
-        select p.payload, m._extracted_at
-        from manifest m
-        join payloads p on p.payload_hash = m.payload_hash
+        ) p on p.payload_hash = m.payload_hash
+        {% if not loop.last %}union all{% endif %}
+    {%- endfor %}
     )
 {% endmacro %}
 
@@ -85,12 +107,24 @@
     {{ return(adapter.dispatch('sga_raw_max_extracted_at')(entity)) }}
 {% endmacro %}
 
+{#- One row per enabled company: (empresa, max_extracted_at) of the entity. A
+    relation rather than a scalar, so each row is compared against its own
+    company's latest batch. A company that never landed the entity has a null
+    max_extracted_at, which compares as unknown, i.e. never later. -#}
 {% macro default__sga_raw_max_extracted_at(entity) %}
-    (select max(_extracted_at) from {{ source('sga', entity) }})
+    {%- do sga_assert_postgres_empresas() -%}
+    (select 'company' as empresa, max(_extracted_at) as max_extracted_at from {{ source('sga', entity) }})
 {% endmacro %}
 
 {% macro bigquery__sga_raw_max_extracted_at(entity) %}
-    (select max(_extracted_at) from {{ source('sga', 'batches') }} where entity = '{{ entity }}')
+    (
+    {%- for empresa in sga_empresas() %}
+        select '{{ empresa }}' as empresa, max(_extracted_at) as max_extracted_at
+        from {{ sga_raw_source(empresa, 'batches') }}
+        where entity = '{{ entity }}'
+        {% if not loop.last %}union all{% endif %}
+    {%- endfor %}
+    )
 {% endmacro %}
 
 

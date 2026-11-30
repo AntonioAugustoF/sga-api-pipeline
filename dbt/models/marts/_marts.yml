@@ -6,6 +6,12 @@ models:
       Delinquency exploded by vehicle, with the prorated amount coming from bridge.
       Common base of the two marts of assignment.
     columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_boleto
         tests: [not_null]
       - name: dt_referencia
@@ -28,9 +34,24 @@ models:
           the version's start. Replaces the SERIAL key, which could not survive
           a rebuild. Power BI has to rebuild its relationship once.
         tests: [unique, not_null]
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_veiculo
-        description: Natural key. Repeats across versions, so it is not unique.
+        description: >
+          Natural key within empresa. Repeats across versions, so it is not
+          unique.
         tests: [not_null]
+      - name: codigo_situacao
+        description: Every vehicle status is in dim_status, for the same company.
+        tests:
+          - relationships_within_empresa:
+              arguments:
+                to: ref('dim_status')
+                field: codigo_situacao
       - name: valido_de
         description: >
           The first version of a key starts at 1900-01-01 so that facts
@@ -44,7 +65,166 @@ models:
     columns:
       - name: sk_customer
         tests: [unique, not_null]
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+      - name: codigo_situacao
+        tests:
+          - relationships_within_empresa:
+              arguments:
+                to: ref('dim_status')
+                field: codigo_situacao
       - name: codigo_associado
         tests: [not_null]
       - name: valido_de
         tests: [not_null]
+
+  - name: bridge_invoices_vehicles
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_boleto', 'codigo_veiculo']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: fact_delinquency_snapshot
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_boleto', 'dt_referencia']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_regionals
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_regional']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_cooperatives
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_cooperativa']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_volunteers
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_voluntario']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_status_invoice
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_situacao_boleto']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_status
+    description: >
+      Vehicle and customer statuses, one row per (empresa, codigo_situacao),
+      harmonised across companies through seeds/situacao_grupos.csv.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_situacao']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+      - name: situacao_base
+        description: >
+          descricao_situacao lowercased, trimmed, without the ' - company' and
+          ' - (migrado...)' suffixes. The key into situacao_grupos.
+        tests: [not_null]
+      - name: grupo
+        description: >
+          The harmonised group. Null means the base status is not in
+          seeds/situacao_grupos.csv: add it there. Never defaulted to 'outros'.
+        tests: [not_null]
+      - name: na_carteira
+        description: Whether the status counts in the active portfolio (provisional definition).
+        tests: [not_null]
+      - name: origem_migrada
+        description: The description carries a ' - (migrado...)' suffix.
+        tests: [not_null]
+
+unit_tests:
+  - name: status_variants_reduce_to_their_base_and_group
+    description: >
+      The company and migration suffixes are stripped in either order, spacing
+      around separator hyphens is normalised, 'migração - guardian' keeps its
+      own ' - guardian', and a base absent from the seed gets a null grupo.
+    model: dim_status
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_sga__statuses')
+        rows:
+          - {empresa: guardian, codigo_situacao: '12', descricao_situacao: 'INADIMPLENTE - COMPANY'}
+          - {empresa: company, codigo_situacao: '27', descricao_situacao: 'ativo - (migrado guardian car)'}
+          - {empresa: company, codigo_situacao: '11', descricao_situacao: 'inadimplente -(migrado)'}
+          - {empresa: guardian, codigo_situacao: '15', descricao_situacao: 'pausa com boleto - company'}
+          - {empresa: company, codigo_situacao: '29', descricao_situacao: 'migração - guardian - (migrado)'}
+          - {empresa: company, codigo_situacao: '15', descricao_situacao: ' pendente  -  pós venda '}
+          - {empresa: company, codigo_situacao: '99', descricao_situacao: 'status novo'}
+      - input: ref('situacao_grupos')
+        rows:
+          - {situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true}
+          - {situacao_base: 'ativo', grupo: 'ativo', na_carteira: true}
+          - {situacao_base: 'pausa com boleto', grupo: 'pausa', na_carteira: true}
+          - {situacao_base: 'migração - guardian', grupo: 'migracao', na_carteira: false}
+          - {situacao_base: 'pendente - pós venda', grupo: 'pendente', na_carteira: false}
+    expect:
+      rows:
+        - {empresa: guardian, codigo_situacao: '12', situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true, origem_migrada: false}
+        - {empresa: company, codigo_situacao: '27', situacao_base: 'ativo', grupo: 'ativo', na_carteira: true, origem_migrada: true}
+        - {empresa: company, codigo_situacao: '11', situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true, origem_migrada: true}
+        - {empresa: guardian, codigo_situacao: '15', situacao_base: 'pausa com boleto', grupo: 'pausa', na_carteira: true, origem_migrada: false}
+        - {empresa: company, codigo_situacao: '29', situacao_base: 'migração - guardian', grupo: 'migracao', na_carteira: false, origem_migrada: true}
+        - {empresa: company, codigo_situacao: '15', situacao_base: 'pendente - pós venda', grupo: 'pendente', na_carteira: false, origem_migrada: false}
+        - {empresa: company, codigo_situacao: '99', situacao_base: 'status novo', grupo: null, na_carteira: null, origem_migrada: false}

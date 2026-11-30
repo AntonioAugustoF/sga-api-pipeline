@@ -15,7 +15,7 @@
 -- full by the snapshot tests.
 {#-
   Rebuilt in full every run, so its indexes are recreated with it. Every
-  point-in-time join probes (codigo_associado, valido_de); with no index at all the
+  point-in-time join probes (empresa, codigo_associado, valido_de); with no index at all the
   facts and marts sequentially scanned this table on every lookup.
 
   Unnamed on purpose: while the post-hook runs, the previous build still
@@ -27,9 +27,9 @@
         materialized = 'table',
         post_hook = ([
             "create unique index on {{ this }} (sk_customer)",
-            "create index on {{ this }} (codigo_associado, valido_de)",
+            "create index on {{ this }} (empresa, codigo_associado, valido_de)",
         ] if target.type == 'postgres' else []),
-        cluster_by = (['codigo_associado', 'valido_de'] if target.type == 'bigquery' else none),
+        cluster_by = (['empresa', 'codigo_associado', 'valido_de'] if target.type == 'bigquery' else none),
     )
 }}
 
@@ -37,7 +37,7 @@ with versions as (
 
     select
         *,
-        row_number() over (partition by codigo_associado order by dbt_valid_from) as numero_versao
+        row_number() over (partition by empresa, codigo_associado order by dbt_valid_from) as numero_versao
     from {{ ref('snap_customers') }}
 
 ), current_attributes as (
@@ -51,6 +51,7 @@ with versions as (
 )
 
 select
+    v.empresa,
     v.codigo_associado,
     v.codigo_situacao,
     a.nome,
@@ -111,4 +112,5 @@ select
 
 from versions v
 left join current_attributes a
-    on a.codigo_associado = v.codigo_associado
+    on a.empresa = v.empresa
+   and a.codigo_associado = v.codigo_associado

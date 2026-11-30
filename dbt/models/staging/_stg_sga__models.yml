@@ -5,33 +5,66 @@ models:
     description: >
       One row per regional in the most recent extraction batch, with string
       columns normalised exactly as the pandas path normalises them.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_regional']
     columns:
+      - name: empresa
+        description: The company the row belongs to; part of every natural key.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_regional
         description: >
-          Natural key. The pandas path calls drop_duplicates here; this asserts
-          uniqueness instead. A silent dedupe hides a source that started
+          Natural key, unique per empresa. The pandas path calls drop_duplicates
+          here; this asserts uniqueness instead. A silent dedupe hides a source that started
           returning conflicting rows. Reporting success over incomplete data
           is the failure mode this pipeline exists to prevent.
-        tests: [unique, not_null]
+        tests: [not_null]
 
   - name: stg_sga__cooperatives
     description: >
       One row per cooperative in the most recent extraction batch. COLS_TO_DROP
       is declared in transform_cooperatives.py but never applied, so every
       column survives into the dimension; this model reproduces that.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_cooperativa']
     columns:
+      - name: empresa
+        description: The company the row belongs to; part of every natural key.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_cooperativa
         description: Natural key. Asserted rather than deduped.
-        tests: [unique, not_null]
+        tests: [not_null]
 
   - name: stg_sga__statuses
     description: >
       Registration status reference list for customers and vehicles. Filtered
       by the API user's permissions, so a code the user cannot see is simply
       absent from the response rather than raising an error.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_situacao']
     columns:
+      - name: empresa
+        description: The company the row belongs to; part of every natural key.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_situacao
-        tests: [unique, not_null]
+        tests: [not_null]
       - name: situacao_ativa
         description: >
           Whether the status itself is still in use by the source system — not
@@ -42,10 +75,21 @@ models:
       Invoice status reference list. considerado_inadimplencia and pago encode
       business rules that live only in the source API, so persisting them makes
       the delinquency models auditable.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_situacao_boleto']
     columns:
+      - name: empresa
+        description: The company the row belongs to; part of every natural key.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_situacao_boleto
         description: Renamed from the source's codigo_situacaoboleto.
-        tests: [unique, not_null]
+        tests: [not_null]
 
   - name: stg_sga__vehicles
     description: >
@@ -53,22 +97,44 @@ models:
       transform/transform_vehicles.py normalises it. Reconciles against the
       current version of public.dim_vehicles on 52 of 53 columns; the exception
       is campos_opcionais, documented in the reconciliation test.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_veiculo']
     columns:
+      - name: empresa
+        description: The company the row belongs to; part of every natural key.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_veiculo
         description: >
           Natural key, and the key the snapshot versions on. Uniqueness matters
           more here than in a simple dimension: a duplicate would make the
           snapshot open two competing versions for the same vehicle.
-        tests: [unique, not_null]
+        tests: [not_null]
 
   - name: stg_sga__customers
     description: >
       One row per customer in the most recent extraction batch. descricao_situacao
       is mapped from the raw status list rather than from dim_status, preserving
       the source's original casing, and idade is recomputed on every run.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_associado']
     columns:
+      - name: empresa
+        description: The company the row belongs to; part of every natural key.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_associado
-        tests: [unique, not_null]
+        tests: [not_null]
       - name: idade
         description: >
           Age in full years, double precision to match the legacy column: pandas
@@ -81,6 +147,17 @@ models:
       whose COLS_TO_DROP is actually applied in the pandas path, and the only one
       carrying a nested list — cooperativas, serialised to a comma-separated
       string of codigo_cooperativa.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_voluntario']
     columns:
+      - name: empresa
+        description: The company the row belongs to; part of every natural key.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_voluntario
-        tests: [unique, not_null]
+        tests: [not_null]

@@ -28,4 +28,8 @@ union all
 
 select d.*
 from delinquency d
-where not exists (select 1 from invoices i where i.codigo_boleto = d.codigo_boleto)
+where not exists (
+    select 1 from invoices i
+    where i.empresa = d.empresa
+      and i.codigo_boleto = d.codigo_boleto
+)

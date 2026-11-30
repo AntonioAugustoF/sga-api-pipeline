@@ -1,0 +1,19 @@
+situacao_base,grupo,na_carteira,observacao
+ativo,ativo,true,
+inadimplente,inadimplente,true,
+reativação 30+,reativacao_30,true,
+cancelamento - retenção,cancelamento_retencao,true,
+tratativa comercial,outros,true,só existe na company
+pausa,pausa,true,
+pausa com boleto,pausa,true,
+pausa sem boleto,pausa,true,
+ação regresso,outros,true,PROVISÓRIO: na carteira até o gestor confirmar
+restrição ativa,outros,false,PROVISÓRIO: fora da carteira até o gestor confirmar
+pendente,pendente,false,
+pendente - pós venda,pendente,false,
+pendente revistoria,pendente,false,
+pendente/restriçao,pendente,false,
+inativo,inativo,false,
+inativo - pós venda,inativo,false,
+negado,negado,false,
+migração - guardian,migracao,false,

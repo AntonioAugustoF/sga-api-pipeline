@@ -3,5 +3,5 @@
 -- change worth investigating rather than absorbing silently.
 {{ config(error_if = '>2', warn_if = '>0') }}
 
-select codigo_cooperativa
+select empresa, codigo_cooperativa
 from {{ ref('int_cooperatives_inferred') }}

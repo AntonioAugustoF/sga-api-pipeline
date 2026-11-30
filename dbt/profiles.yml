@@ -21,7 +21,10 @@ sga:
       type: bigquery
       method: oauth
       project: "{{ env_var('GCP_PROJECT', 'unset-project') }}"
-      dataset: analytics
+      # The dataset dbt builds into. Defaults to production; point it at a
+      # sandbox (e.g. analytics_sbx) to validate a change without writing to
+      # the dataset Power BI reads. Snapshots follow it through target.schema.
+      dataset: "{{ env_var('BQ_ANALYTICS_DATASET', 'analytics') }}"
       location: "{{ env_var('BQ_LOCATION', 'southamerica-east1') }}"
       threads: 4
       job_execution_timeout_seconds: 1800

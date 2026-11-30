@@ -1,11 +1,12 @@
 with latest_batch as (
 
-    select payload, _extracted_at
+    select payload, _extracted_at, empresa
     from {{ sga_raw_latest_batch('invoice_statuses') }} as raw_rows
 
 )
 
 select
+    empresa,
     -- The source spells these codigo_situacaoboleto and descricao; the pandas
     -- path renames them before anything else touches the frame.
     {{ clean_json_string('codigo_situacaoboleto') }} as codigo_situacao_boleto,

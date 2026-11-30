@@ -4,14 +4,16 @@
 {{
     config(
         materialized = 'incremental',
-        unique_key = 'codigo_situacao_boleto',
+        unique_key = ['empresa', 'codigo_situacao_boleto'],
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        pre_hook = ["{{ assert_empresa_populated() }}"],
     )
 }}
 
 select
+    empresa,
     codigo_situacao_boleto,
     descricao_situacao_boleto,
     considerado_inadimplencia,

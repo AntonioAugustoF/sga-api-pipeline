@@ -8,12 +8,13 @@
 
 with latest_batch as (
 
-    select payload, _extracted_at
+    select payload, _extracted_at, empresa
     from {{ sga_raw_latest_batch('regionals') }} as raw_rows
 
 )
 
 select
+    empresa,
     -- btrim is given the explicit character set because Python's str.strip()
     -- removes every whitespace character, while btrim defaults to spaces only.
     lower({{ trim_whitespace(json_text('codigo_regional'), include_nbsp=false) }}) as codigo_regional,

@@ -1,0 +1,44 @@
+version: 2
+
+seeds:
+  - name: situacao_grupos
+    description: >
+      Harmonises vehicle and customer statuses across companies. Each SGA has
+      its own codes and its own variants of the same status ('inadimplente',
+      'inadimplente - company', 'inadimplente - (migrado)'), so dim_status
+      reduces every description to its base (macros/situacao_base.sql) and
+      looks the base up here. A base missing from this file leaves grupo null
+      on dim_status and fails its not_null test: a new status is added here on
+      purpose, never absorbed into 'outros' by default.
+
+      na_carteira is the provisional definition of the active portfolio.
+      'ação regresso' (in) and 'restrição ativa' (out) are marked PROVISÓRIO
+      in observacao until the business confirms them.
+    config:
+      column_types:
+        situacao_base: "{{ 'string' if target.type == 'bigquery' else 'text' }}"
+        grupo: "{{ 'string' if target.type == 'bigquery' else 'text' }}"
+        na_carteira: "{{ 'bool' if target.type == 'bigquery' else 'boolean' }}"
+        observacao: "{{ 'string' if target.type == 'bigquery' else 'text' }}"
+    columns:
+      - name: situacao_base
+        description: Lowercase, trimmed, without the company and migration suffixes.
+        tests: [unique, not_null]
+      - name: grupo
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - ativo
+                  - inadimplente
+                  - reativacao_30
+                  - cancelamento_retencao
+                  - pausa
+                  - pendente
+                  - inativo
+                  - negado
+                  - migracao
+                  - outros
+      - name: na_carteira
+        tests: [not_null]

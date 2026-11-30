@@ -12,7 +12,7 @@
 
 {{
     config(
-        target_schema = 'analytics',
+        target_schema = target.schema,
         unique_key = 'codigo_associado',
         hard_deletes = 'ignore',
         strategy = 'check',

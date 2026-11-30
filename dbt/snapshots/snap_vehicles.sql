@@ -24,7 +24,7 @@
 
 {{
     config(
-        target_schema = 'analytics',
+        target_schema = target.schema,
         unique_key = 'codigo_veiculo',
         hard_deletes = 'ignore',
         strategy = 'check',

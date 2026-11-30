@@ -33,12 +33,65 @@
     )
 }}
 
-with versions as (
+with snapshot_versions as (
 
     select
         *,
         row_number() over (partition by empresa, codigo_associado order by dbt_valid_from) as numero_versao
     from {{ ref('snap_customers') }}
+
+), reappearances as (
+
+    select * from {{ ref('int_customer_reappearances') }}
+
+), dated as (
+
+    -- The first version of a key reaches back to the epoch so that facts
+    -- predating its discovery still resolve to it. dbt stamps dbt_valid_from at
+    -- the moment it first saw the key, so without this a key first seen today
+    -- would cover no invoice issued before today, and the revenue would vanish
+    -- from point-in-time attribution.
+    --
+    -- inicio_ausencia is set on a version opened by the key's return to the
+    -- listing after an absence (macros/reappearances.sql): the change it
+    -- records happened while the key was invisible, not on the day it came
+    -- back. The window match keeps a change made after the return out.
+    select
+        v.*,
+        case
+            when v.numero_versao = 1 then date '1900-01-01'
+            else {{ to_date('v.dbt_valid_from') }}
+        end as valido_de_registrado,
+        {{ local_date('r.primeira_ausencia_em') }} as inicio_ausencia
+    from snapshot_versions v
+    left join reappearances r
+        on r.empresa = v.empresa
+       and r.codigo_associado = v.codigo_associado
+       and v.numero_versao > 1
+       and v.dbt_valid_from >= r.reaparecido_em
+       and (r.proximo_lote_em is null or v.dbt_valid_from < r.proximo_lote_em)
+
+), backdated as (
+
+    -- Only moved back while it stays after the previous version's start, so
+    -- the timeline can never fold over itself.
+    select
+        *,
+        coalesce(
+            inicio_ausencia > lag(valido_de_registrado) over (
+                partition by empresa, codigo_associado order by dbt_valid_from
+            )
+            and inicio_ausencia < valido_de_registrado,
+            false
+        ) as valido_de_estimado
+    from dated
+
+), versions as (
+
+    select
+        *,
+        case when valido_de_estimado then inicio_ausencia else valido_de_registrado end as valido_de
+    from backdated
 
 ), current_attributes as (
 
@@ -95,18 +148,19 @@ select
     -- the relationship once.
     v.dbt_scd_id as sk_customer,
 
-    -- The first version of a key reaches back to the epoch so that facts
-    -- predating its discovery still resolve to it. dbt stamps dbt_valid_from at
-    -- the moment it first saw the key, so without this a vehicle first seen
-    -- today would cover no invoice issued before today, and the revenue would
-    -- vanish from point-in-time attribution.
-    case
-        when v.numero_versao = 1 then date '1900-01-01'
-        else {{ to_date('v.dbt_valid_from') }}
-    end as valido_de,
+    v.valido_de,
 
-    {{ to_date('v.dbt_valid_to') }}       as valido_ate,
+    -- The next version's start rather than dbt_valid_to, so a backdated start
+    -- closes the version before it on the same day. The snapshot is contiguous
+    -- (each dbt_valid_to equals the next dbt_valid_from), so for every other
+    -- version the two are the same date.
+    lead(v.valido_de) over (partition by v.empresa, v.codigo_associado order by v.dbt_valid_from) as valido_ate,
     v.dbt_valid_to is null     as vigente,
+
+    -- True when valido_de is the start of the absence that hid this change
+    -- from the extraction, not the day the snapshot saw it: an estimate, exact
+    -- to the batch, of when the change happened.
+    v.valido_de_estimado,
 
     {{ dbt.current_timestamp() }} as criado_em
 

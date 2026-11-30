@@ -63,7 +63,20 @@ models:
       - name: valido_de
         description: >
           The first version of a key starts at 1900-01-01 so that facts
-          predating its discovery still resolve to it.
+          predating its discovery still resolve to it. A version opened when
+          the key came back to the listing after an absence starts at the
+          first batch that missed it (see valido_de_estimado).
+        tests: [not_null]
+      - name: valido_ate
+        description: The next version's valido_de; null on the current version.
+      - name: valido_de_estimado
+        description: >
+          True when valido_de was moved back to the start of an absence from
+          the extraction (macros/reappearances.sql). The SGA listings hide
+          records in statuses the API user cannot see, so a change into such a
+          status reaches the snapshot only when the record reappears. The
+          change happened between the last batch that returned the key and
+          valido_de.
         tests: [not_null]
 
   - name: dim_customers
@@ -88,6 +101,10 @@ models:
       - name: codigo_associado
         tests: [not_null]
       - name: valido_de
+        description: Same rule as dim_vehicles.valido_de.
+        tests: [not_null]
+      - name: valido_de_estimado
+        description: Same rule as dim_vehicles.valido_de_estimado.
         tests: [not_null]
 
   - name: bridge_invoices_vehicles

@@ -161,6 +161,9 @@ models:
                 values: ['company', 'guardian']
 
   - name: dim_status
+    description: >
+      Vehicle and customer statuses, one row per (empresa, codigo_situacao),
+      harmonised across companies through seeds/situacao_grupos.csv.
     data_tests:
       - unique_combination:
           arguments:
@@ -172,3 +175,56 @@ models:
           - accepted_values:
               arguments:
                 values: ['company', 'guardian']
+      - name: situacao_base
+        description: >
+          descricao_situacao lowercased, trimmed, without the ' - company' and
+          ' - (migrado...)' suffixes. The key into situacao_grupos.
+        tests: [not_null]
+      - name: grupo
+        description: >
+          The harmonised group. Null means the base status is not in
+          seeds/situacao_grupos.csv: add it there. Never defaulted to 'outros'.
+        tests: [not_null]
+      - name: na_carteira
+        description: Whether the status counts in the active portfolio (provisional definition).
+        tests: [not_null]
+      - name: origem_migrada
+        description: The description carries a ' - (migrado...)' suffix.
+        tests: [not_null]
+
+unit_tests:
+  - name: status_variants_reduce_to_their_base_and_group
+    description: >
+      The company and migration suffixes are stripped in either order, spacing
+      around separator hyphens is normalised, 'migração - guardian' keeps its
+      own ' - guardian', and a base absent from the seed gets a null grupo.
+    model: dim_status
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_sga__statuses')
+        rows:
+          - {empresa: guardian, codigo_situacao: '12', descricao_situacao: 'INADIMPLENTE - COMPANY'}
+          - {empresa: company, codigo_situacao: '27', descricao_situacao: 'ativo - (migrado guardian car)'}
+          - {empresa: company, codigo_situacao: '11', descricao_situacao: 'inadimplente -(migrado)'}
+          - {empresa: guardian, codigo_situacao: '15', descricao_situacao: 'pausa com boleto - company'}
+          - {empresa: company, codigo_situacao: '29', descricao_situacao: 'migração - guardian - (migrado)'}
+          - {empresa: company, codigo_situacao: '15', descricao_situacao: ' pendente  -  pós venda '}
+          - {empresa: company, codigo_situacao: '99', descricao_situacao: 'status novo'}
+      - input: ref('situacao_grupos')
+        rows:
+          - {situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true}
+          - {situacao_base: 'ativo', grupo: 'ativo', na_carteira: true}
+          - {situacao_base: 'pausa com boleto', grupo: 'pausa', na_carteira: true}
+          - {situacao_base: 'migração - guardian', grupo: 'migracao', na_carteira: false}
+          - {situacao_base: 'pendente - pós venda', grupo: 'pendente', na_carteira: false}
+    expect:
+      rows:
+        - {empresa: guardian, codigo_situacao: '12', situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true, origem_migrada: false}
+        - {empresa: company, codigo_situacao: '27', situacao_base: 'ativo', grupo: 'ativo', na_carteira: true, origem_migrada: true}
+        - {empresa: company, codigo_situacao: '11', situacao_base: 'inadimplente', grupo: 'inadimplente', na_carteira: true, origem_migrada: true}
+        - {empresa: guardian, codigo_situacao: '15', situacao_base: 'pausa com boleto', grupo: 'pausa', na_carteira: true, origem_migrada: false}
+        - {empresa: company, codigo_situacao: '29', situacao_base: 'migração - guardian', grupo: 'migracao', na_carteira: false, origem_migrada: true}
+        - {empresa: company, codigo_situacao: '15', situacao_base: 'pendente - pós venda', grupo: 'pendente', na_carteira: false, origem_migrada: false}
+        - {empresa: company, codigo_situacao: '99', situacao_base: 'status novo', grupo: null, na_carteira: null, origem_migrada: false}

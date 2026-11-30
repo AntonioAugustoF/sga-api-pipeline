@@ -72,6 +72,8 @@ class SourceRefusedError(RuntimeError):
 # raw is otherwise kept untouched, but nothing downstream reads these.
 DROPPED_FIELDS = ("email", "pix", "linha_digitavel", "link_boleto", "short_link")
 
+# PostgreSQL is the legacy, Company-only warehouse: its fact has no `empresa`
+# column, and find_candidates refuses any other company before reaching it.
 CANDIDATES_SQL = text(
     """
     with latest_delinquency as (
@@ -81,8 +83,7 @@ CANDIDATES_SQL = text(
     )
     select f.codigo_boleto, f.nosso_numero
     from analytics.fact_invoices_base f
-    where f.empresa = :empresa
-      and f.codigo_situacao_boleto = '2'
+    where f.codigo_situacao_boleto = '2'
       and f.nosso_numero is not null
       and not exists (select 1 from latest_delinquency d where d.codigo_boleto = f.codigo_boleto)
     order by f.codigo_boleto
@@ -99,7 +100,8 @@ CANDIDATES_BIGQUERY_SQL = """
         where entity = 'delinquency'
         qualify _extracted_at = max(_extracted_at) over ()
     ), latest_delinquency as (
-        select json_value(p.payload, '$.codigo_boleto') as codigo_boleto
+        -- Same normalisation dbt applies to the fact's codigo_boleto.
+        select lower(trim(json_value(p.payload, '$.codigo_boleto'))) as codigo_boleto
         from latest_manifest m
         join `{raw}.payloads` p on p.entity = 'delinquency' and p.payload_hash = m.payload_hash
     )
@@ -152,7 +154,7 @@ def find_candidates(empresa: Empresa) -> dict[str, str]:
         if conn.execute(text("select to_regclass('analytics.fact_invoices_base')")).scalar() is None:
             logger.info("analytics.fact_invoices_base does not exist yet; nothing to reconcile.")
             return {}
-        rows = conn.execute(CANDIDATES_SQL, {"empresa": empresa.name}).all()
+        rows = conn.execute(CANDIDATES_SQL).all()
     return {str(nosso_numero): str(codigo_boleto) for codigo_boleto, nosso_numero in rows}
 
 

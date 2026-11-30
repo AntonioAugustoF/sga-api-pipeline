@@ -279,6 +279,7 @@ def test_lookup_candidates_are_filtered_by_empresa_and_read_its_own_raw(monkeypa
 
     sql = client.query.call_args.args[0]
     assert "f.empresa = @empresa" in sql
+    assert "lower(trim(json_value(p.payload, '$.codigo_boleto')))" in sql
     assert "`test-project.raw_guardian.batches`" in sql
     assert "`test-project.raw_guardian.payloads`" in sql
     assert "`test-project.raw.batches`" not in sql
@@ -286,8 +287,9 @@ def test_lookup_candidates_are_filtered_by_empresa_and_read_its_own_raw(monkeypa
     assert params == {"empresa": "guardian"}
 
 
-def test_the_postgres_candidate_query_is_filtered_by_empresa_too():
-    assert "f.empresa = :empresa" in str(lookups.CANDIDATES_SQL)
+def test_the_legacy_postgres_candidate_query_does_not_need_an_empresa_column():
+    """The PostgreSQL fact predates `empresa`; that warehouse only ever holds Company."""
+    assert "empresa" not in str(lookups.CANDIDATES_SQL)
 
 
 def test_guardian_reconciliation_needs_the_bigquery_warehouse(monkeypatch):

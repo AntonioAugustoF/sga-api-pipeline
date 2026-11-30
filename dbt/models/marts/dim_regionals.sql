@@ -11,14 +11,16 @@
 {{
     config(
         materialized = 'incremental',
-        unique_key = 'codigo_regional',
+        unique_key = ['empresa', 'codigo_regional'],
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        pre_hook = ["{{ assert_empresa_populated() }}"],
     )
 }}
 
 select
+    empresa,
     codigo_regional,
     nome,
     nome_fantasia,

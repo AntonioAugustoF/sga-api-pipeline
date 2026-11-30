@@ -1,11 +1,12 @@
 with latest_batch as (
 
-    select payload, _extracted_at
+    select payload, _extracted_at, empresa
     from {{ sga_raw_latest_batch('statuses') }} as raw_rows
 
 )
 
 select
+    empresa,
     {{ clean_json_string('codigo_situacao') }}    as codigo_situacao,
     {{ clean_json_string('descricao_situacao') }} as descricao_situacao,
     {{ clean_json_string('cor_linha') }}          as cor_linha,

@@ -8,12 +8,13 @@
 
 with latest_batch as (
 
-    select payload, _extracted_at
+    select payload, _extracted_at, empresa
     from {{ sga_raw_latest_batch('volunteers') }} as raw_rows
 
 )
 
 select
+    empresa,
     {{ clean_json_string('codigo_voluntario') }}     as codigo_voluntario,
     {{ clean_json_string('nome') }}                  as nome,
     {{ clean_json_string('cpf') }}                   as cpf,

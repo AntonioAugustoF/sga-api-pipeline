@@ -10,22 +10,25 @@
 
 with from_api as (
 
-    select {{ json_text('codigo_cooperativa') }} as codigo_cooperativa
+    select empresa, {{ json_text('codigo_cooperativa') }} as codigo_cooperativa
     from {{ sga_raw_latest_batch('cooperatives') }} as raw_rows
 
 ), referenced as (
 
-    select distinct {{ json_text('codigo_cooperativa') }} as codigo_cooperativa
+    -- Per company: a cooperative referenced in one company is not covered by
+    -- a cooperative with the same code in the other.
+    select distinct empresa, {{ json_text('codigo_cooperativa') }} as codigo_cooperativa
     from {{ sga_raw_latest_batch('customers') }} as raw_rows
 
     union distinct
 
-    select distinct {{ json_text('codigo_cooperativa') }}
+    select distinct empresa, {{ json_text('codigo_cooperativa') }}
     from {{ sga_raw_latest_batch('vehicles') }} as raw_rows
 
 )
 
 select
+    referenced.empresa,
     referenced.codigo_cooperativa,
 
     -- Reproduced verbatim, capital letter included, because the legacy rows were
@@ -36,6 +39,8 @@ select
     'inferido'                     as situacao_origem
 
     from referenced
-    left join from_api using (codigo_cooperativa)
+    left join from_api
+        on from_api.empresa = referenced.empresa
+       and from_api.codigo_cooperativa = referenced.codigo_cooperativa
     where from_api.codigo_cooperativa is null
       and referenced.codigo_cooperativa is not null

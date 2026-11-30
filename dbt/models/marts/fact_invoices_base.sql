@@ -29,17 +29,18 @@
 {{
     config(
         materialized = 'incremental',
-        unique_key = 'codigo_boleto',
+        unique_key = ['empresa', 'codigo_boleto'],
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        pre_hook = ["{{ assert_empresa_populated() }}"],
         post_hook = ["{{ backfill_sk_customer('data_emissao') }}"],
         cluster_by = (['codigo_associado', 'codigo_boleto'] if target.type == 'bigquery' else none),
     )
 }}
 
 {%- set listing_columns = [
-    'codigo_associado', 'nome_associado', 'cpf_associado', 'codigo_situacao_associado',
+    'empresa', 'codigo_associado', 'nome_associado', 'cpf_associado', 'codigo_situacao_associado',
     'descricao_situacao_associado', 'codigo_regional_associado', 'nome_regional_associado',
     'codigo_boleto', 'nosso_numero', 'codigo_situacao_boleto', 'descricao_situacao_boleto', 'pago',
     'codigo_regional', 'nome_regional_boleto', 'mes_referente', 'data_emissao',
@@ -78,9 +79,17 @@ with listing as (
     -- Invoices to correct that the listing did not bring: start from the row
     -- already stored. Its _extracted_at is replaced by the lookup's below.
     select {{ listing_columns | join(', ') }}, {{ typed_null('timestamptz') }} as _extracted_at
-    from {{ this }}
-    where codigo_boleto in (select codigo_boleto from lookups)
-      and codigo_boleto not in (select codigo_boleto from listing)
+    -- Matched on (empresa, codigo_boleto): a lookup of one company must never
+    -- pull in the other company's invoice with the same code.
+    from {{ this }} as stored
+    where exists (
+        select 1 from lookups l
+        where l.empresa = stored.empresa and l.codigo_boleto = stored.codigo_boleto
+    )
+      and not exists (
+        select 1 from listing li
+        where li.empresa = stored.empresa and li.codigo_boleto = stored.codigo_boleto
+    )
     {% endif %}
 
 ), invoices as (
@@ -96,11 +105,12 @@ with listing as (
         coalesce(l._extracted_at, c._extracted_at) as _extracted_at
     from candidates c
     left join lookups l
-        on l.codigo_boleto = c.codigo_boleto
+        on l.empresa = c.empresa
+       and l.codigo_boleto = c.codigo_boleto
 
 ), customer_versions as (
 
-    select codigo_associado, sk_customer, valido_de, valido_ate
+    select empresa, codigo_associado, sk_customer, valido_de, valido_ate
     from {{ ref('dim_customers') }}
 
 )
@@ -138,6 +148,7 @@ select
 
 from invoices i
 left join customer_versions v
-    on v.codigo_associado = i.codigo_associado
+    on v.empresa = i.empresa
+   and v.codigo_associado = i.codigo_associado
    and i.data_emissao >= v.valido_de
    and (v.valido_ate is null or i.data_emissao < v.valido_ate)

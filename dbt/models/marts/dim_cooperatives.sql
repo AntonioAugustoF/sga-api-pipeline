@@ -7,27 +7,38 @@
 {{
     config(
         materialized = 'incremental',
-        unique_key = 'codigo_cooperativa',
+        unique_key = ['empresa', 'codigo_cooperativa'],
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        pre_hook = ["{{ assert_empresa_populated() }}"],
     )
 }}
 
 with from_source as (
 
     select
-        codigo_cooperativa, nome, valor_pagamento, logradouro, numero,
+        empresa, codigo_cooperativa, nome, valor_pagamento, logradouro, numero,
         complemento, bairro, cidade, estado, cep, email, cpf, contato,
         telefone, valor_pagamento_residual, telefone_comercial,
         formato_pagamento_residual, formato_pagamento, situacao,
         situacao_origem, _extracted_at
     from {{ ref('stg_sga__cooperatives') }}
 
+), inferred_cooperatives as (
+
+    select * from {{ ref('int_cooperatives_inferred') }}
+
+), latest_batch_by_empresa as (
+
+    select empresa, max(_extracted_at) as _extracted_at
+    from from_source
+    group by empresa
+
 ), inferred as (
 
     select
-        codigo_cooperativa, nome,
+        i.empresa, i.codigo_cooperativa, i.nome,
         {{ typed_null('double precision') }} as valor_pagamento,
         {{ typed_null('text') }} as logradouro, {{ typed_null('text') }} as numero, {{ typed_null('text') }} as complemento,
         {{ typed_null('text') }} as bairro, {{ typed_null('text') }} as cidade, {{ typed_null('text') }} as estado,
@@ -36,9 +47,12 @@ with from_source as (
         {{ typed_null('double precision') }} as valor_pagamento_residual,
         {{ typed_null('text') }} as telefone_comercial,
         {{ typed_null('text') }} as formato_pagamento_residual, {{ typed_null('text') }} as formato_pagamento,
-        situacao, situacao_origem,
-        (select max(_extracted_at) from {{ ref('stg_sga__cooperatives') }}) as _extracted_at
-    from {{ ref('int_cooperatives_inferred') }}
+        i.situacao, i.situacao_origem,
+        -- The company's own latest cooperative batch.
+        b._extracted_at
+    from inferred_cooperatives i
+    left join latest_batch_by_empresa b
+        on b.empresa = i.empresa
 
 ), combined as (
     select * from from_source
@@ -48,6 +62,7 @@ with from_source as (
 )
 
 select
+    empresa,
     codigo_cooperativa,
     nome,
     valor_pagamento,

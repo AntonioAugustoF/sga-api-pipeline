@@ -17,15 +17,19 @@
 
 with open_today as (
 
-    select codigo_boleto from {{ ref('stg_sga__delinquency') }}
+    select empresa, codigo_boleto from {{ ref('stg_sga__delinquency') }}
 
 ), facts as (
 
-    select codigo_boleto, codigo_situacao_boleto from {{ ref('fact_invoices_base') }}
+    select empresa, codigo_boleto, codigo_situacao_boleto from {{ ref('fact_invoices_base') }}
 
 )
 
-select f.codigo_boleto
+select f.empresa, f.codigo_boleto
 from facts f
 where f.codigo_situacao_boleto = '2'
-  and not exists (select 1 from open_today o where o.codigo_boleto = f.codigo_boleto)
+  and not exists (
+      select 1 from open_today o
+      where o.empresa = f.empresa
+        and o.codigo_boleto = f.codigo_boleto
+  )

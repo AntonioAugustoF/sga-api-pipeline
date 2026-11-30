@@ -30,6 +30,7 @@ with snapshot as (
 )
 
 select
+    f.empresa,
     f.codigo_boleto,
     f.dt_referencia,
     f.data_emissao,
@@ -43,4 +44,5 @@ select
     f.valor_boleto / b.qtd_veiculos_boleto as valor_rateado
 from snapshot f
 left join bridge b
-    on b.codigo_boleto = f.codigo_boleto
+    on b.empresa = f.empresa
+   and b.codigo_boleto = f.codigo_boleto

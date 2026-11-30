@@ -11,10 +11,11 @@
 {{
     config(
         materialized = 'incremental',
-        unique_key = ['codigo_boleto', 'dt_referencia'],
+        unique_key = ['empresa', 'codigo_boleto', 'dt_referencia'],
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        pre_hook = ["{{ assert_empresa_populated() }}"],
         post_hook = ["{{ backfill_sk_customer('data_emissao') }}"],
         partition_by = ({'field': 'dt_referencia', 'data_type': 'date'} if target.type == 'bigquery' else none),
         cluster_by = (['codigo_boleto'] if target.type == 'bigquery' else none),
@@ -29,12 +30,13 @@ with delinquency as (
 
 ), customer_versions as (
 
-    select codigo_associado, sk_customer, valido_de, valido_ate
+    select empresa, codigo_associado, sk_customer, valido_de, valido_ate
     from {{ ref('dim_customers') }}
 
 )
 
 select
+    d.empresa,
     d.codigo_associado,
     d.nome_associado,
     d.cpf_associado,
@@ -106,6 +108,7 @@ select
 
 from delinquency d
 left join customer_versions v
-    on v.codigo_associado = d.codigo_associado
+    on v.empresa = d.empresa
+   and v.codigo_associado = d.codigo_associado
    and d.data_emissao >= v.valido_de
    and (v.valido_ate is null or d.data_emissao < v.valido_ate)

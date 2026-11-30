@@ -11,12 +11,13 @@
 
 with latest_batch as (
 
-    select payload, _extracted_at
+    select payload, _extracted_at, empresa
     from {{ sga_raw_latest_batch('invoices') }} as raw_rows
 
 )
 
 select
+    empresa,
     {{ clean_json_string('codigo_associado') }}                   as codigo_associado,
     {{ json_text('nome_associado') }}                     as nome_associado,
     {{ clean_json_string('cpf_associado') }}                      as cpf_associado,

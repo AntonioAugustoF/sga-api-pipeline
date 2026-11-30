@@ -11,13 +11,14 @@ with latest_batch as (
     -- legacy dimension keeps a member the API has stopped returning; a
     -- max(_extracted_at) filter would drop it, and the snapshot version
     -- would survive with every descriptive attribute null.
-    select payload, _extracted_at
+    select payload, _extracted_at, empresa
     from (
         select
             payload,
             _extracted_at,
+            empresa,
             row_number() over (
-                partition by {{ json_text('codigo_associado') }}
+                partition by empresa, {{ json_text('codigo_associado') }}
                 order by _extracted_at desc
             ) as _version_rank
         from {{ sga_raw_rows('customers') }} as raw_rows
@@ -30,7 +31,9 @@ with latest_batch as (
     -- through dim_status, so descricao_situacao keeps the source's original
     -- casing. Reading stg_sga__statuses here would lowercase it and break
     -- reconciliation.
+    -- Per company: a codigo_situacao means a different status in each.
     select
+        empresa,
         {{ json_text('codigo_situacao') }}    as codigo_situacao,
         {{ json_text('descricao_situacao') }} as descricao_situacao
     from {{ sga_raw_latest_batch('statuses') }} as raw_rows
@@ -38,6 +41,7 @@ with latest_batch as (
 )
 
 select
+    latest_batch.empresa,
     {{ clean_json_string('codigo_associado') }}            as codigo_associado,
     {{ clean_json_string('codigo_situacao') }}             as codigo_situacao,
     {{ clean_json_string('nome') }}                        as nome,
@@ -87,4 +91,5 @@ select
     _extracted_at
 from latest_batch
 left join status_lookup status_ref
-    on status_ref.codigo_situacao = {{ clean_json_string('codigo_situacao') }}
+    on status_ref.empresa = latest_batch.empresa
+   and status_ref.codigo_situacao = {{ clean_json_string('codigo_situacao') }}

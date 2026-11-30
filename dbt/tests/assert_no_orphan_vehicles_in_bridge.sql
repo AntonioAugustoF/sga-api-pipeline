@@ -4,7 +4,7 @@
 -- a revenue which no volunteer receive — because of this the days 19/20/21
 -- missed the statuses on origin list manifested on BI.
 --
--- A known orphan is tolerated: vehicle 3738, a remnant from before the
+-- A known orphan is tolerated: company vehicle 3738, a remnant from before the
 -- situation list fix. The contract is the limit — this debt cannot
 -- grow, and the second orphan breaks the build
 --
@@ -22,10 +22,13 @@ with bridge as (
 
 )
 
-select b.codigo_veiculo
+-- Matched within the company: a guardian vehicle is not covered by a company
+-- vehicle with the same code.
+select b.empresa, b.codigo_veiculo
 from bridge b
 left join vehicles v
-    on v.codigo_veiculo = b.codigo_veiculo
+    on v.empresa = b.empresa
+    and v.codigo_veiculo = b.codigo_veiculo
     and v.vigente
 where v.codigo_veiculo is null
-group by b.codigo_veiculo
+group by b.empresa, b.codigo_veiculo

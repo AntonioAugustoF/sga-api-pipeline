@@ -14,6 +14,7 @@
 {{ config(error_if = '>30', warn_if = '>0') }}
 
 select
+    empresa,
     codigo_associado,
     data_nascimento,
     data_vencimento_habilitacao,

@@ -4,14 +4,16 @@
 {{
     config(
         materialized = 'incremental',
-        unique_key = 'codigo_voluntario',
+        unique_key = ['empresa', 'codigo_voluntario'],
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        pre_hook = ["{{ assert_empresa_populated() }}"],
     )
 }}
 
 select
+    empresa,
     codigo_voluntario,
     nome,
     cpf,

@@ -6,6 +6,12 @@ models:
       Delinquency exploded by vehicle, with the prorated amount coming from bridge.
       Common base of the two marts of assignment.
     columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_boleto
         tests: [not_null]
       - name: dt_referencia
@@ -28,9 +34,24 @@ models:
           the version's start. Replaces the SERIAL key, which could not survive
           a rebuild. Power BI has to rebuild its relationship once.
         tests: [unique, not_null]
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
       - name: codigo_veiculo
-        description: Natural key. Repeats across versions, so it is not unique.
+        description: >
+          Natural key within empresa. Repeats across versions, so it is not
+          unique.
         tests: [not_null]
+      - name: codigo_situacao
+        description: Every vehicle status is in dim_status, for the same company.
+        tests:
+          - relationships_within_empresa:
+              arguments:
+                to: ref('dim_status')
+                field: codigo_situacao
       - name: valido_de
         description: >
           The first version of a key starts at 1900-01-01 so that facts
@@ -44,7 +65,110 @@ models:
     columns:
       - name: sk_customer
         tests: [unique, not_null]
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+      - name: codigo_situacao
+        tests:
+          - relationships_within_empresa:
+              arguments:
+                to: ref('dim_status')
+                field: codigo_situacao
       - name: codigo_associado
         tests: [not_null]
       - name: valido_de
         tests: [not_null]
+
+  - name: bridge_invoices_vehicles
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_boleto', 'codigo_veiculo']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: fact_delinquency_snapshot
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_boleto', 'dt_referencia']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_regionals
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_regional']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_cooperatives
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_cooperativa']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_volunteers
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_voluntario']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_status_invoice
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_situacao_boleto']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+
+  - name: dim_status
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_situacao']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']

@@ -6,14 +6,16 @@
 {{
     config(
         materialized = 'incremental',
-        unique_key = 'codigo_situacao',
+        unique_key = ['empresa', 'codigo_situacao'],
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
+        pre_hook = ["{{ assert_empresa_populated() }}"],
     )
 }}
 
 select
+    empresa,
     codigo_situacao,
     descricao_situacao,
     cor_linha,

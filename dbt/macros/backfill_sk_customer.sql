@@ -17,10 +17,11 @@
     update {{ this }} as f
     set sk_customer = v.sk_customer
     from (
-        select codigo_associado, sk_customer, valido_de, valido_ate
+        select empresa, codigo_associado, sk_customer, valido_de, valido_ate
         from {{ ref('dim_customers') }}
     ) as v
     where f.sk_customer is null
+      and v.empresa = f.empresa
       and v.codigo_associado = f.codigo_associado
       and f.{{ date_column }} >= v.valido_de
       and (v.valido_ate is null or f.{{ date_column }} < v.valido_ate)

@@ -33,5 +33,6 @@ select
     v.codigo_situacao as codigo_situacao_veiculo
 from delinquency d
 left join vehicles v
-    on v.codigo_veiculo = d.codigo_veiculo
+    on v.empresa = d.empresa
+    and v.codigo_veiculo = d.codigo_veiculo
     and v.vigente

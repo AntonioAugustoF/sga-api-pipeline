@@ -68,12 +68,14 @@ def _steps(
     extractions: dict[str, Callable[[], None]] | None = None,
     lookups: Callable[[], None] | None = None,
     dbt: Callable[[], None] | None = None,
+    lookups_enabled: bool = True,
 ) -> PipelineSteps:
     return PipelineSteps(
         extractions=extractions if extractions is not None else {"vehicles": _Step(), "invoices": _Step()},
         invoice_lookups=lookups or _Step(),
         dbt_build=dbt or _Step(),
         validate_config=lambda: None,
+        invoice_lookups_enabled=lambda: lookups_enabled,
     )
 
 
@@ -272,3 +274,14 @@ def test_settings_default_to_one_retry_after_ten_minutes_within_six_hours(monkey
         monkeypatch.delenv(name, raising=False)
 
     assert RunSettings.from_env() == RunSettings(retries=1, retry_delay_seconds=600, timeout_seconds=21600)
+
+
+def test_disabled_lookups_are_skipped_and_dbt_still_runs():
+    lookups, dbt = _Step(), _Step()
+    results: list[StepResult] = []
+
+    run_pipeline(_steps(lookups=lookups, dbt=dbt, lookups_enabled=False), SETTINGS, sleep=_no_sleep, results=results)
+
+    assert lookups.calls == 0
+    assert dbt.calls == 1
+    assert _by_name(results)["extract-invoice-lookups"].status == "skipped"

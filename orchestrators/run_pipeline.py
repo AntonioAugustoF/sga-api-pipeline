@@ -123,6 +123,7 @@ class PipelineSteps:
     invoice_lookups: Callable[[], None] = run_invoice_lookup_extraction
     dbt_build: Callable[[], None] = run_dbt_build
     validate_config: Callable[[], None] = config.validate
+    invoice_lookups_enabled: Callable[[], bool] = config.invoice_lookups_enabled
 
 
 class Watchdog(Protocol):
@@ -205,6 +206,8 @@ def run_pipeline(
     logger.info("Starting full pipeline...")
 
     steps.validate_config()
+    # Read before the extractions, so a malformed value fails the run up front.
+    lookups_enabled = steps.invoice_lookups_enabled()
 
     extraction_results = [
         run_step(
@@ -226,21 +229,29 @@ def run_pipeline(
             "still reflects the previous night; see each step's log for the cause."
         )
 
-    lookups = run_step(
-        "extract-invoice-lookups",
-        steps.invoice_lookups,
-        retries=0,
-        retry_delay_seconds=0.0,
-        sleep=sleep,
-        results=results,
-    )
+    lookups: StepResult | None = None
+    if lookups_enabled:
+        lookups = run_step(
+            "extract-invoice-lookups",
+            steps.invoice_lookups,
+            retries=0,
+            retry_delay_seconds=0.0,
+            sleep=sleep,
+            results=results,
+        )
+    else:
+        _skip(["extract-invoice-lookups"], results)
+        logger.warning(
+            "Invoice lookups skipped: INVOICE_LOOKUPS_ENABLED=false. Open invoices missing from "
+            "the delinquency batch are not reconciled in this warehouse."
+        )
     dbt = run_step("dbt-build", steps.dbt_build, retries=0, retry_delay_seconds=0.0, sleep=sleep, results=results)
 
     if dbt.status != "success":
-        suffix = " The invoice reconciliation failed too." if lookups.status != "success" else ""
+        suffix = " The invoice reconciliation failed too." if lookups and lookups.status != "success" else ""
         raise DbtBuildError(f"{dbt.error}{suffix}")
 
-    if lookups.status != "success":
+    if lookups and lookups.status != "success":
         raise ExtractionFailedError(
             f"The invoice reconciliation failed: {lookups.error}. The warehouse was built from tonight's "
             "batches, but invoices whose status changed since the listing were not corrected."

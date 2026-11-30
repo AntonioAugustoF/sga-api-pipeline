@@ -73,6 +73,14 @@ class Config:
     # Também decide onde a reconciliação de boletos consulta a fact.
     DBT_TARGET = _env("DBT_TARGET", "dev")
 
+    # ====================================
+    # 5. ETAPAS OPCIONAIS
+    # ====================================
+    # Reconsulta individual de boletos abertos (extract_invoice_lookups). Ligada
+    # por padrão. Desligada no notebook durante a execução em paralelo com a
+    # nuvem, para que só um dos dois some chamadas individuais à API.
+    INVOICE_LOOKUPS_ENABLED = _env("INVOICE_LOOKUPS_ENABLED")
+
     REQUIRED_VARS: ClassVar[list[str]] = [
         "SYSTEM_USER", "SYSTEM_PASSWORD",
         "API_BASE_URL", "API_KEY",
@@ -99,6 +107,21 @@ class Config:
         if "bigquery" in targets or cls.warehouse() == "bigquery":
             required += cls.BIGQUERY_VARS
         return required
+
+    @classmethod
+    def invoice_lookups_enabled(cls) -> bool:
+        """True unless INVOICE_LOOKUPS_ENABLED is 'false'. Anything but true/false raises.
+
+        A typo must not silently turn the step off, nor silently leave it on.
+        """
+        value = (cls.INVOICE_LOOKUPS_ENABLED or "").strip().lower()
+        if value in ("", "true"):
+            return True
+        if value == "false":
+            return False
+        raise RuntimeError(
+            f"INVOICE_LOOKUPS_ENABLED must be 'true' or 'false', got {cls.INVOICE_LOOKUPS_ENABLED!r}."
+        )
 
     @classmethod
     def validate(cls) -> None:

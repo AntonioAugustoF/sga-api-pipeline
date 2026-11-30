@@ -15,6 +15,12 @@ state; dbt applies only the status and payment fields from it
 
 Must run after the delinquency extraction of the same run: the candidate set
 is computed against the latest raw.delinquency batch.
+
+Runs once per company. The fact holds every company's invoices, told apart by
+its `empresa` column, and codigo_boleto values collide across companies: the
+candidate set is restricted to the company being reconciled and compared
+against that company's own delinquency batch, and the lookups go to that
+company's SGA and land in its raw dataset.
 """
 
 import time
@@ -25,8 +31,9 @@ from sqlalchemy import text
 
 from infra.api_fetcher import APIFetcher
 from infra.authenticator import authenticate_user
-from infra.config import config
+from infra.config import COMPANY, config
 from infra.db_connector import get_db_engine
+from infra.empresa import Empresa, load_empresa
 from infra.extraction_guard import PartialExtractionError, assert_extraction_complete
 from infra.logger import get_logger
 from infra.raw_writer import write_raw
@@ -74,7 +81,8 @@ CANDIDATES_SQL = text(
     )
     select f.codigo_boleto, f.nosso_numero
     from analytics.fact_invoices_base f
-    where f.codigo_situacao_boleto = '2'
+    where f.empresa = :empresa
+      and f.codigo_situacao_boleto = '2'
       and f.nosso_numero is not null
       and not exists (select 1 from latest_delinquency d where d.codigo_boleto = f.codigo_boleto)
     order by f.codigo_boleto
@@ -97,7 +105,8 @@ CANDIDATES_BIGQUERY_SQL = """
     )
     select f.codigo_boleto, f.nosso_numero
     from `{analytics}.fact_invoices_base` f
-    where f.codigo_situacao_boleto = '2'
+    where f.empresa = @empresa
+      and f.codigo_situacao_boleto = '2'
       and f.nosso_numero is not null
       and not exists (select 1 from latest_delinquency d where d.codigo_boleto = f.codigo_boleto)
     order by f.codigo_boleto
@@ -105,9 +114,10 @@ CANDIDATES_BIGQUERY_SQL = """
 ANALYTICS_DATASET = "analytics"
 
 
-def _find_candidates_bigquery() -> dict[str, str]:
+def _find_candidates_bigquery(empresa: Empresa) -> dict[str, str]:
     # Imported here so a PostgreSQL-only run never needs the Google library.
     from google.api_core.exceptions import NotFound
+    from google.cloud import bigquery
 
     from infra.bq_raw_writer import dataset_id, get_bigquery_client
 
@@ -118,24 +128,31 @@ def _find_candidates_bigquery() -> dict[str, str]:
     except NotFound:
         logger.info(f"{analytics}.fact_invoices_base does not exist yet; nothing to reconcile.")
         return {}
-    sql = CANDIDATES_BIGQUERY_SQL.format(raw=dataset_id(), analytics=analytics)
-    rows = client.query(sql).result()
+    sql = CANDIDATES_BIGQUERY_SQL.format(raw=dataset_id(empresa.raw_dataset), analytics=analytics)
+    job_config = bigquery.QueryJobConfig(
+        query_parameters=[bigquery.ScalarQueryParameter("empresa", "STRING", empresa.name)]
+    )
+    rows = client.query(sql, job_config=job_config).result()
     return {str(row["nosso_numero"]): str(row["codigo_boleto"]) for row in rows}
 
 
-def find_candidates() -> dict[str, str]:
-    """Returns {nosso_numero: codigo_boleto} for every invoice to re-read.
+def find_candidates(empresa: Empresa) -> dict[str, str]:
+    """Returns {nosso_numero: codigo_boleto} for every invoice of ``empresa`` to re-read.
 
     Read from the warehouse dbt builds (config.warehouse()): the fact lives in
     one place at a time.
     """
     if config.warehouse() == "bigquery":
-        return _find_candidates_bigquery()
+        return _find_candidates_bigquery(empresa)
+    if empresa.name != COMPANY:
+        # config.validate refuses this combination; the PostgreSQL raw layer
+        # only ever held Company's delinquency batches.
+        raise ValueError(f"Invoice reconciliation for {empresa.name} needs the BigQuery warehouse.")
     with get_db_engine().connect() as conn:
         if conn.execute(text("select to_regclass('analytics.fact_invoices_base')")).scalar() is None:
             logger.info("analytics.fact_invoices_base does not exist yet; nothing to reconcile.")
             return {}
-        rows = conn.execute(CANDIDATES_SQL).all()
+        rows = conn.execute(CANDIDATES_SQL, {"empresa": empresa.name}).all()
     return {str(nosso_numero): str(codigo_boleto) for codigo_boleto, nosso_numero in rows}
 
 
@@ -186,11 +203,11 @@ def lookup_invoices(
     return records, not_found, failures
 
 
-def run_invoice_lookup_extraction() -> None:
-    logger.info("Starting invoice status reconciliation...")
+def run_invoice_lookup_extraction(empresa: Empresa) -> None:
+    logger.info(f"[{empresa.name}] Starting invoice status reconciliation...")
 
     try:
-        candidates = find_candidates()
+        candidates = find_candidates(empresa)
         if not candidates:
             logger.info("No open invoice is missing from the delinquency batch; nothing to reconcile.")
             return
@@ -208,7 +225,7 @@ def run_invoice_lookup_extraction() -> None:
             f"{backlog} open invoices missing from the delinquency batch; re-reading {len(candidates)} "
             f"tonight ({backlog - len(candidates)} left for later nights)."
         )
-        fetcher = APIFetcher(config.API_BASE_URL, authenticate_user(), timeout=60)
+        fetcher = APIFetcher(empresa.credentials.base_url, authenticate_user(empresa.credentials), timeout=60)
         try:
             records, not_found, failures = lookup_invoices(fetcher, candidates)
         except SourceRefusedError as e:
@@ -216,13 +233,13 @@ def run_invoice_lookup_extraction() -> None:
             # slice of a snapshot: what was read before the refusal is complete
             # for those invoices, so it lands, and the run still fails.
             if e.records:
-                write_raw("invoice_lookups", LOOKUP_ENDPOINT, e.records)
+                write_raw("invoice_lookups", LOOKUP_ENDPOINT, e.records, empresa=empresa)
             raise
 
         # Same reasoning: land the lookups that succeeded, then fail loudly
         # over the ones that did not.
         if records:
-            write_raw("invoice_lookups", LOOKUP_ENDPOINT, records)
+            write_raw("invoice_lookups", LOOKUP_ENDPOINT, records, empresa=empresa)
         assert_extraction_complete(failures, "invoice_lookups")
 
         if not_found:
@@ -234,9 +251,9 @@ def run_invoice_lookup_extraction() -> None:
         logger.info(f"Reconciliation: {len(records)} re-read | {len(not_found)} not found.")
 
     except Exception as e:
-        logger.error(f"Critical failure in invoice status reconciliation: {e}")
+        logger.error(f"[{empresa.name}] Critical failure in invoice status reconciliation: {e}")
         raise
 
 
 if __name__ == "__main__":
-    run_invoice_lookup_extraction()
+    run_invoice_lookup_extraction(load_empresa(COMPANY))

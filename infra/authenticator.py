@@ -1,6 +1,6 @@
 import requests
 
-from infra.config import config
+from infra.empresa import SgaCredentials
 from infra.logger import get_logger
 from infra.retry import with_retry
 
@@ -8,15 +8,20 @@ logger = get_logger(__name__)
 
 
 @with_retry()
-def authenticate_user() -> str:
-    url = f"{config.API_BASE_URL}/usuario/autenticar"
+def authenticate_user(credentials: SgaCredentials) -> str:
+    """Logs in to one SGA system and returns its user token.
+
+    The credentials are passed in rather than read from global configuration,
+    so the token always comes from the system whose credentials the caller holds.
+    """
+    url = f"{credentials.base_url}/usuario/autenticar"
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {config.API_KEY}"
+        "Authorization": f"Bearer {credentials.api_key}"
     }
     payload = {
-        "usuario": config.SYSTEM_USER,
-        "senha": config.SYSTEM_PASSWORD
+        "usuario": credentials.user,
+        "senha": credentials.password
     }
 
     response = requests.post(url, headers=headers, json=payload, timeout=30)

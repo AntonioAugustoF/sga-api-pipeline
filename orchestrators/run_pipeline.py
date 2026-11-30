@@ -10,6 +10,9 @@ Prefect flow; the guarantees that flow gave are kept here explicitly:
   merged against a dimension built from yesterday's batch;
 * the invoice reconciliation runs after them, is never retried, does not hold
   dbt back, and fails the run once dbt is done;
+* every company in EMPRESAS is extracted in turn, in that order, never in
+  parallel (the SGA API blocks a token that bursts), each with its own
+  credentials and raw dataset; one dbt build then covers all of them;
 * the whole run has a timeout, enforced by a watchdog thread;
 * any failure exits non-zero and sends exactly one alert, with the final
   outcome. An attempt that a retry recovers alerts nobody — a false alarm
@@ -26,6 +29,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Literal, Protocol
 
 from extract.extract_cooperatives import run_cooperative_extraction
@@ -40,13 +44,16 @@ from extract.extract_volunteers import run_volunteer_extraction
 from infra.alerts import LOCAL_TZ, send_failure_alert
 from infra.config import config
 from infra.dbt_runner import DbtBuildError, run_dbt_build
+from infra.empresa import Empresa, configured_empresas
 from infra.healthcheck import HealthcheckEvent, ping
 from infra.logger import get_logger
 
 logger = get_logger(__name__)
 
 # Independent of each other: one failing does not stop the rest from landing.
-INDEPENDENT_EXTRACTIONS: dict[str, Callable[[], None]] = {
+# Each receives the company it extracts and uses nothing but that company's
+# credentials and raw dataset.
+INDEPENDENT_EXTRACTIONS: dict[str, Callable[[Empresa], None]] = {
     "statuses": run_status_extraction,
     "volunteers": run_volunteer_extraction,
     "cooperatives": run_cooperative_extraction,
@@ -119,11 +126,18 @@ class RunSettings:
 class PipelineSteps:
     """What the run executes. Injected in tests; the defaults are the real steps."""
 
-    extractions: Mapping[str, Callable[[], None]] = field(default_factory=lambda: dict(INDEPENDENT_EXTRACTIONS))
-    invoice_lookups: Callable[[], None] = run_invoice_lookup_extraction
+    extractions: Mapping[str, Callable[[Empresa], None]] = field(default_factory=lambda: dict(INDEPENDENT_EXTRACTIONS))
+    invoice_lookups: Callable[[Empresa], None] = run_invoice_lookup_extraction
     dbt_build: Callable[[], None] = run_dbt_build
     validate_config: Callable[[], None] = config.validate
     invoice_lookups_enabled: Callable[[], bool] = config.invoice_lookups_enabled
+    # Called after validate_config, so a missing credential is reported by name first.
+    empresas: Callable[[], list[Empresa]] = configured_empresas
+
+
+def step_name(empresa: Empresa, step: str) -> str:
+    """'guardian:extract-vehicles': the company leads, so logs, alert and summary all name it."""
+    return f"{empresa.name}:{step}"
 
 
 class Watchdog(Protocol):
@@ -156,6 +170,7 @@ def run_step(
     started = time.monotonic()
     max_attempts = retries + 1
 
+    logger.info(f"Step '{name}' starting.")
     for attempt in range(1, max_attempts + 1):
         result.attempts = attempt
         try:
@@ -201,6 +216,12 @@ def run_pipeline(
     batches are still complete and the warehouse is still built from them; the
     run fails afterwards, so the alert fires anyway. It is not retried: a 403
     from the source means "stop calling".
+
+    With several companies, every extraction of the first runs, then every
+    extraction of the next, one at a time; then each company's reconciliation;
+    then one dbt build over all of them. A failed extraction of any company
+    keeps dbt from running: the warehouse is built from one consistent night,
+    not from one company's new batches beside another's old ones.
     """
     results = [] if results is None else results
     logger.info("Starting full pipeline...")
@@ -208,52 +229,68 @@ def run_pipeline(
     steps.validate_config()
     # Read before the extractions, so a malformed value fails the run up front.
     lookups_enabled = steps.invoice_lookups_enabled()
+    empresas = steps.empresas()
+    if not empresas:
+        raise RuntimeError("No empresa to extract; EMPRESAS resolved to an empty list.")
+    logger.info(f"Empresas in this run, in order: {', '.join(e.name for e in empresas)}.")
 
     extraction_results = [
         run_step(
-            f"extract-{name}",
-            fn,
+            step_name(empresa, f"extract-{name}"),
+            partial(fn, empresa),
             retries=settings.retries,
             retry_delay_seconds=settings.retry_delay_seconds,
             sleep=sleep,
             results=results,
         )
+        for empresa in empresas
         for name, fn in steps.extractions.items()
     ]
 
+    lookup_names = [step_name(empresa, "extract-invoice-lookups") for empresa in empresas]
+
     failed = [r.name for r in extraction_results if r.status != "success"]
     if failed:
-        _skip(["extract-invoice-lookups", "dbt-build"], results)
+        _skip([*lookup_names, "dbt-build"], results)
         raise ExtractionFailedError(
             f"{len(failed)} extraction(s) failed: {', '.join(failed)}. dbt was not run, so the warehouse "
             "still reflects the previous night; see each step's log for the cause."
         )
 
-    lookups: StepResult | None = None
+    lookups: list[StepResult] = []
     if lookups_enabled:
-        lookups = run_step(
-            "extract-invoice-lookups",
-            steps.invoice_lookups,
-            retries=0,
-            retry_delay_seconds=0.0,
-            sleep=sleep,
-            results=results,
-        )
+        lookups = [
+            run_step(
+                name,
+                partial(steps.invoice_lookups, empresa),
+                retries=0,
+                retry_delay_seconds=0.0,
+                sleep=sleep,
+                results=results,
+            )
+            for empresa, name in zip(empresas, lookup_names, strict=True)
+        ]
     else:
-        _skip(["extract-invoice-lookups"], results)
+        _skip(lookup_names, results)
         logger.warning(
             "Invoice lookups skipped: INVOICE_LOOKUPS_ENABLED=false. Open invoices missing from "
             "the delinquency batch are not reconciled in this warehouse."
         )
     dbt = run_step("dbt-build", steps.dbt_build, retries=0, retry_delay_seconds=0.0, sleep=sleep, results=results)
 
+    failed_lookups = [r for r in lookups if r.status != "success"]
     if dbt.status != "success":
-        suffix = " The invoice reconciliation failed too." if lookups and lookups.status != "success" else ""
+        suffix = (
+            f" The invoice reconciliation failed too: {', '.join(r.name for r in failed_lookups)}."
+            if failed_lookups
+            else ""
+        )
         raise DbtBuildError(f"{dbt.error}{suffix}")
 
-    if lookups and lookups.status != "success":
+    if failed_lookups:
+        detail = "; ".join(f"{r.name}: {r.error}" for r in failed_lookups)
         raise ExtractionFailedError(
-            f"The invoice reconciliation failed: {lookups.error}. The warehouse was built from tonight's "
+            f"The invoice reconciliation failed ({detail}). The warehouse was built from tonight's "
             "batches, but invoices whose status changed since the listing were not corrected."
         )
 

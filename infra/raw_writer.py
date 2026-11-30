@@ -4,8 +4,9 @@ from sqlalchemy import column, insert, table
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import DateTime, Text
 
-from infra.config import config
+from infra.config import COMPANY, config
 from infra.db_connector import get_db_engine
+from infra.empresa import Empresa
 from infra.logger import get_logger
 
 logger = get_logger(__name__)
@@ -89,8 +90,13 @@ def _write_raw_postgres(entity: str, endpoint: str, records: list[dict], extract
     logger.info(f"raw.{entity}: {len(rows)} records landed at {extracted_at.isoformat()}.")
 
 
-def write_raw(entity: str, endpoint: str, records: list[dict]) -> datetime:
-    """Appends one extraction batch to raw.<entity> in every RAW_TARGETS destination.
+def write_raw(entity: str, endpoint: str, records: list[dict], *, empresa: Empresa) -> datetime:
+    """Appends one extraction batch of one company to raw.<entity> in every RAW_TARGETS destination.
+
+    In BigQuery the batch lands in ``empresa.raw_dataset``. The PostgreSQL raw
+    layer has no column telling companies apart, so only Company may land
+    there; config.validate already refuses that combination, and this check
+    keeps a misconfigured caller from mixing the two anyway.
 
     The timestamp is generated once for the whole batch rather than per row, and
     is the same in every target, so staging models can isolate a single
@@ -108,6 +114,11 @@ def write_raw(entity: str, endpoint: str, records: list[dict]) -> datetime:
     """
     validate_batch(entity, records)
     targets = raw_targets()
+    if "postgres" in targets and empresa.name != COMPANY:
+        raise ValueError(
+            f"Refusing to write {empresa.name}'s {entity} to the PostgreSQL raw layer, which only holds "
+            f"{COMPANY}'s data. Multi-company runs are BigQuery-only (RAW_TARGETS=bigquery)."
+        )
 
     extracted_at = datetime.now(UTC)
     for target in targets:
@@ -118,6 +129,6 @@ def write_raw(entity: str, endpoint: str, records: list[dict]) -> datetime:
             # BigQuery client library installed.
             from infra.bq_raw_writer import write_raw_bigquery
 
-            write_raw_bigquery(entity, endpoint, records, extracted_at)
+            write_raw_bigquery(entity, endpoint, records, extracted_at, dataset=empresa.raw_dataset)
 
     return extracted_at

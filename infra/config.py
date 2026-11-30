@@ -1,5 +1,5 @@
 import os
-from typing import ClassVar
+from typing import ClassVar, Final
 
 from dotenv import load_dotenv
 
@@ -11,6 +11,13 @@ load_dotenv()
 # Manager as "\ufeffhttps://...", and requests refused the URL before the first
 # call. Stripping them here protects every variable, wherever it came from.
 _INVISIBLE_EDGES = "\ufeff\u200b\u200c\u200d\u2060 \t\r\n"
+
+
+# The SGA systems this pipeline knows how to extract. In the warehouse the
+# column that tells them apart is `empresa`, and it holds these exact names.
+COMPANY: Final = "company"
+GUARDIAN: Final = "guardian"
+KNOWN_EMPRESAS: Final = (COMPANY, GUARDIAN)
 
 
 def _env(name: str, default: str | None = None) -> str | None:
@@ -50,6 +57,19 @@ class Config:
     API_KEY = _env("API_KEY")
 
     # ====================================
+    # 3.1 EMPRESAS (sistemas SGA extraídos)
+    # ====================================
+    # Lista separada por vírgula, na ordem em que as empresas rodam. O padrão
+    # mantém a execução de antes da Guardian: só a Company.
+    EMPRESAS = _env("EMPRESAS", COMPANY)
+    # Credenciais próprias da Guardian. Nunca caem para as da Company; só a URL
+    # base cai para API_BASE_URL, porque o host da Hinova é o mesmo.
+    GUARDIAN_API_BASE_URL = _env("GUARDIAN_API_BASE_URL")
+    GUARDIAN_API_KEY = _env("GUARDIAN_API_KEY")
+    GUARDIAN_SYSTEM_USER = _env("GUARDIAN_SYSTEM_USER")
+    GUARDIAN_SYSTEM_PASSWORD = _env("GUARDIAN_SYSTEM_PASSWORD")
+
+    # ====================================
     # 4. ALERTAS (opcional)
     # ====================================
     DISCORD_WEBHOOK_URL = _env("DISCORD_WEBHOOK_URL")
@@ -66,7 +86,9 @@ class Config:
     # Vazio conta como ausente (o .env.example traz as chaves sem valor).
     RAW_TARGETS = _env("RAW_TARGETS", "postgres")
     GCP_PROJECT = _env("GCP_PROJECT")
+    # Raw da Company. O da Guardian é outro dataset, com o mesmo layout.
     BQ_RAW_DATASET = _env("BQ_RAW_DATASET", "raw")
+    BQ_RAW_DATASET_GUARDIAN = _env("BQ_RAW_DATASET_GUARDIAN", "raw_guardian")
     BQ_LOCATION = _env("BQ_LOCATION", "southamerica-east1")
 
     # O warehouse que o dbt constrói: "dev" é o PostgreSQL, "bq" o BigQuery.
@@ -85,6 +107,9 @@ class Config:
         "SYSTEM_USER", "SYSTEM_PASSWORD",
         "API_BASE_URL", "API_KEY",
     ]
+    GUARDIAN_VARS: ClassVar[list[str]] = [
+        "GUARDIAN_SYSTEM_USER", "GUARDIAN_SYSTEM_PASSWORD", "GUARDIAN_API_KEY",
+    ]
     POSTGRES_VARS: ClassVar[list[str]] = ["DB_NAME", "DB_USER", "DB_PASSWORD"]
     BIGQUERY_VARS: ClassVar[list[str]] = ["GCP_PROJECT"]
 
@@ -94,14 +119,47 @@ class Config:
         return "bigquery" if cls.DBT_TARGET == "bq" else "postgres"
 
     @classmethod
+    def empresas(cls) -> list[str]:
+        """Parses EMPRESAS into the ordered list of companies to extract.
+
+        Strict: an unknown name, a duplicate or an empty list raises. A typo must
+        not quietly drop a company from the run, nor run one twice.
+        """
+        names = [part.strip().lower() for part in (cls.EMPRESAS or "").split(",")]
+        if not names or any(not name for name in names):
+            raise ValueError(f"Invalid EMPRESAS {cls.EMPRESAS!r}: empty entry. Allowed: {list(KNOWN_EMPRESAS)}.")
+        unknown = [name for name in names if name not in KNOWN_EMPRESAS]
+        if unknown:
+            raise ValueError(
+                f"Invalid EMPRESAS {cls.EMPRESAS!r}: unknown {unknown}. Allowed: {list(KNOWN_EMPRESAS)}."
+            )
+        duplicated = sorted({name for name in names if names.count(name) > 1})
+        if duplicated:
+            raise ValueError(f"Invalid EMPRESAS {cls.EMPRESAS!r}: {duplicated} listed more than once.")
+        return names
+
+    @classmethod
+    def _raw_target_set(cls) -> set[str]:
+        return {t.strip().lower() for t in (cls.RAW_TARGETS or "").split(",") if t.strip()}
+
+    @classmethod
     def required_vars(cls) -> list[str]:
-        """The variables this configuration needs, which depend on where it writes.
+        """The variables this configuration needs, which depend on where it writes and whom it extracts.
 
         A Cloud Run job writing only to BigQuery has no PostgreSQL to connect
         to, and requiring its credentials would fail every run at start-up.
+        Guardian's credentials are required only when guardian is in EMPRESAS.
         """
-        targets = {t.strip() for t in cls.RAW_TARGETS.split(",") if t.strip()}
-        required = list(cls.REQUIRED_VARS)
+        targets = cls._raw_target_set()
+        empresas = cls.empresas()
+        required: list[str] = []
+        if COMPANY in empresas:
+            required += cls.REQUIRED_VARS
+        if GUARDIAN in empresas:
+            if COMPANY not in empresas and not cls.GUARDIAN_API_BASE_URL:
+                # Guardian's URL falls back to the shared API_BASE_URL.
+                required.append("API_BASE_URL")
+            required += cls.GUARDIAN_VARS
         if "postgres" in targets or cls.warehouse() == "postgres":
             required += cls.POSTGRES_VARS
         if "bigquery" in targets or cls.warehouse() == "bigquery":
@@ -125,7 +183,19 @@ class Config:
 
     @classmethod
     def validate(cls) -> None:
-        """Raises RuntimeError listing every required env var that is missing or empty."""
+        """Raises listing every required env var that is missing or empty, or an unsupported combination."""
+        empresas = cls.empresas()
+        if GUARDIAN in empresas and ("postgres" in cls._raw_target_set() or cls.warehouse() == "postgres"):
+            raise RuntimeError(
+                f"EMPRESAS={','.join(empresas)} is supported on BigQuery only: the PostgreSQL raw layer "
+                f"and warehouse have no column telling the companies apart. Got RAW_TARGETS="
+                f"{cls.RAW_TARGETS!r} and DBT_TARGET={cls.DBT_TARGET!r}; use RAW_TARGETS=bigquery and DBT_TARGET=bq."
+            )
+        if GUARDIAN in empresas and cls.BQ_RAW_DATASET_GUARDIAN == cls.BQ_RAW_DATASET:
+            raise RuntimeError(
+                f"BQ_RAW_DATASET_GUARDIAN and BQ_RAW_DATASET are both {cls.BQ_RAW_DATASET!r}: Guardian's batches "
+                "would land among Company's, whose codes collide with Guardian's. Give each its own dataset."
+            )
         missing = [name for name in cls.required_vars() if not getattr(cls, name)]
         if missing:
             raise RuntimeError(

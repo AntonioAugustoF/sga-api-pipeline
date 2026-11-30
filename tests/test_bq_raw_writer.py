@@ -6,6 +6,7 @@ import pytest
 from infra import bq_raw_writer, raw_writer
 from infra.config import config
 from infra.payload_hash import canonical_json, canonicalize
+from tests.empresas import COMPANY_CTX
 
 EXTRACTED_AT = datetime(2026, 11, 27, 3, 0, tzinfo=UTC)
 
@@ -45,13 +46,13 @@ def test_different_values_hash_differently():
 
 def test_bigquery_rejects_unknown_entity(bq_config):
     with pytest.raises(ValueError, match="Unknown raw entity"):
-        bq_raw_writer.write_raw_bigquery("x; drop", "/x", [{"a": 1}], EXTRACTED_AT, client=MagicMock())
+        bq_raw_writer.write_raw_bigquery("x; drop", "/x", [{"a": 1}], EXTRACTED_AT, dataset="raw", client=MagicMock())
 
 
 def test_bigquery_rejects_empty_batch(bq_config):
     client = MagicMock()
     with pytest.raises(ValueError, match="empty batch"):
-        bq_raw_writer.write_raw_bigquery("vehicles", "/listar/veiculo", [], EXTRACTED_AT, client=client)
+        bq_raw_writer.write_raw_bigquery("vehicles", "/listar/veiculo", [], EXTRACTED_AT, dataset="raw", client=client)
     client.assert_not_called()
     assert not client.method_calls
 
@@ -59,7 +60,7 @@ def test_bigquery_rejects_empty_batch(bq_config):
 def test_missing_project_fails_loudly(monkeypatch):
     monkeypatch.setattr(config, "GCP_PROJECT", None)
     with pytest.raises(bq_raw_writer.BigQueryConfigError, match="GCP_PROJECT"):
-        bq_raw_writer.write_raw_bigquery("vehicles", "/x", [{"a": 1}], EXTRACTED_AT, client=MagicMock())
+        bq_raw_writer.write_raw_bigquery("vehicles", "/x", [{"a": 1}], EXTRACTED_AT, dataset="raw", client=MagicMock())
 
 
 def test_ddl_renders_validated_identifiers(bq_config):
@@ -83,7 +84,7 @@ def test_writer_uses_load_jobs_and_one_transaction(bq_config):
     client = MagicMock()
     records = [{"id": 1}, {"id": 2}, {"id": 1}]
 
-    bq_raw_writer.write_raw_bigquery("vehicles", "/listar/veiculo", records, EXTRACTED_AT, client=client)
+    bq_raw_writer.write_raw_bigquery("vehicles", "/listar/veiculo", records, EXTRACTED_AT, dataset="raw", client=client)
 
     assert client.create_table.call_count == 2
     for call in client.create_table.call_args_list:
@@ -114,7 +115,9 @@ def test_stage_tables_are_dropped_when_the_script_fails(bq_config):
     client.query.return_value.result.side_effect = RuntimeError("transaction aborted")
 
     with pytest.raises(RuntimeError, match="transaction aborted"):
-        bq_raw_writer.write_raw_bigquery("vehicles", "/listar/veiculo", [{"id": 1}], EXTRACTED_AT, client=client)
+        bq_raw_writer.write_raw_bigquery(
+            "vehicles", "/listar/veiculo", [{"id": 1}], EXTRACTED_AT, dataset="raw", client=client
+        )
 
     assert client.delete_table.call_count == 2
 
@@ -125,7 +128,9 @@ def test_stage_drop_failure_does_not_mask_the_real_error(bq_config):
     client.delete_table.side_effect = RuntimeError("drop failed")
 
     with pytest.raises(RuntimeError, match="transaction aborted"):
-        bq_raw_writer.write_raw_bigquery("vehicles", "/listar/veiculo", [{"id": 1}], EXTRACTED_AT, client=client)
+        bq_raw_writer.write_raw_bigquery(
+            "vehicles", "/listar/veiculo", [{"id": 1}], EXTRACTED_AT, dataset="raw", client=client
+        )
 
 
 # --- RAW_TARGETS dispatch -----------------------------------------------------------------
@@ -135,42 +140,42 @@ def test_stage_drop_failure_does_not_mask_the_real_error(bq_config):
 def targets(monkeypatch):
     calls: list[tuple[str, datetime]] = []
     monkeypatch.setattr(raw_writer, "_write_raw_postgres", lambda e, ep, r, at: calls.append(("postgres", at)))
-    monkeypatch.setattr(bq_raw_writer, "write_raw_bigquery", lambda e, ep, r, at: calls.append(("bigquery", at)))
+    monkeypatch.setattr(bq_raw_writer, "write_raw_bigquery", lambda e, ep, r, at, **kw: calls.append(("bigquery", at)))
     return calls
 
 
 def test_default_target_is_postgres_only(monkeypatch, targets):
     monkeypatch.setattr(config, "RAW_TARGETS", "postgres")
-    at = raw_writer.write_raw("regionals", "/x", [{"a": 1}])
+    at = raw_writer.write_raw("regionals", "/x", [{"a": 1}], empresa=COMPANY_CTX)
     assert targets == [("postgres", at)]
 
 
 def test_both_targets_get_the_same_extracted_at(monkeypatch, targets):
     monkeypatch.setattr(config, "RAW_TARGETS", " bigquery , postgres ")
-    at = raw_writer.write_raw("regionals", "/x", [{"a": 1}])
+    at = raw_writer.write_raw("regionals", "/x", [{"a": 1}], empresa=COMPANY_CTX)
     assert targets == [("postgres", at), ("bigquery", at)]
 
 
 def test_invalid_target_raises_before_writing(monkeypatch, targets):
     monkeypatch.setattr(config, "RAW_TARGETS", "postgres,bigqeury")
     with pytest.raises(ValueError, match="Invalid RAW_TARGETS"):
-        raw_writer.write_raw("regionals", "/x", [{"a": 1}])
+        raw_writer.write_raw("regionals", "/x", [{"a": 1}], empresa=COMPANY_CTX)
     assert targets == []
 
 
 def test_empty_targets_raise(monkeypatch, targets):
     monkeypatch.setattr(config, "RAW_TARGETS", " , ")
     with pytest.raises(ValueError, match="Invalid RAW_TARGETS"):
-        raw_writer.write_raw("regionals", "/x", [{"a": 1}])
+        raw_writer.write_raw("regionals", "/x", [{"a": 1}], empresa=COMPANY_CTX)
 
 
 def test_bigquery_failure_fails_the_call(monkeypatch):
     monkeypatch.setattr(config, "RAW_TARGETS", "postgres,bigquery")
     monkeypatch.setattr(raw_writer, "_write_raw_postgres", lambda *a: None)
 
-    def boom(*args):
+    def boom(*args, **kwargs):
         raise RuntimeError("bigquery down")
 
     monkeypatch.setattr(bq_raw_writer, "write_raw_bigquery", boom)
     with pytest.raises(RuntimeError, match="bigquery down"):
-        raw_writer.write_raw("regionals", "/x", [{"a": 1}])
+        raw_writer.write_raw("regionals", "/x", [{"a": 1}], empresa=COMPANY_CTX)

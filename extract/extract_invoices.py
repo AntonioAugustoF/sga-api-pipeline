@@ -3,7 +3,8 @@ from datetime import date, datetime, timedelta
 
 from infra.api_fetcher import APIFetcher
 from infra.authenticator import authenticate_user
-from infra.config import config
+from infra.config import COMPANY, KNOWN_EMPRESAS
+from infra.empresa import Empresa, load_empresa
 from infra.extraction_guard import assert_extraction_complete
 from infra.logger import get_logger
 from infra.raw_writer import write_raw
@@ -20,8 +21,14 @@ def _fmt(dt: datetime) -> str:
     return dt.strftime(FMT)
 
 
-def build_invoice_fetcher(user_token: str) -> APIFetcher:
-    return APIFetcher(config.API_BASE_URL, user_token, page_size=INVOICE_PAGE_SIZE, timeout=INVOICE_TIMEOUT_SECONDS)
+def build_invoice_fetcher(empresa: Empresa) -> APIFetcher:
+    """Authenticates against the company's SGA and returns a fetcher sized for the invoice listing."""
+    return APIFetcher(
+        empresa.credentials.base_url,
+        authenticate_user(empresa.credentials),
+        page_size=INVOICE_PAGE_SIZE,
+        timeout=INVOICE_TIMEOUT_SECONDS,
+    )
 
 
 def get_invoice_statuses(fetcher: APIFetcher) -> list[str]:
@@ -111,11 +118,11 @@ def merge_by_invoice(*batches: list[dict]) -> list[dict]:
     return list(merged.values())
 
 
-def run_invoice_extraction() -> None:
-    logger.info("Starting invoice daily extraction pipeline...")
+def run_invoice_extraction(empresa: Empresa) -> None:
+    logger.info(f"[{empresa.name}] Starting invoice daily extraction pipeline...")
 
     try:
-        fetcher = build_invoice_fetcher(authenticate_user())
+        fetcher = build_invoice_fetcher(empresa)
         status_list = get_invoice_statuses(fetcher)
         logger.info(f"Statuses found: {status_list}")
 
@@ -132,14 +139,14 @@ def run_invoice_extraction() -> None:
             f"{len(due_records)} due-date | {len(all_records)} unique after dedup"
         )
 
-        write_raw("invoices", INVOICE_ENDPOINT, all_records)
+        write_raw("invoices", INVOICE_ENDPOINT, all_records, empresa=empresa)
 
     except Exception as e:
-        logger.error(f"Critical failure in the invoice daily extraction pipeline: {e}")
+        logger.error(f"[{empresa.name}] Critical failure in the invoice daily extraction pipeline: {e}")
         raise
 
 
-def run_invoice_backfill(start: date, end: date) -> None:
+def run_invoice_backfill(empresa: Empresa, start: date, end: date) -> None:
     """Re-extracts the invoices issued or paid in [start, end] as one raw batch.
 
     For nights the flow did not extract: the daily windows only look back 7
@@ -150,9 +157,9 @@ def run_invoice_backfill(start: date, end: date) -> None:
     """
     if start > end:
         raise ValueError(f"Backfill start {start} is after end {end}.")
-    logger.info(f"Starting invoice backfill for {start} to {end}...")
+    logger.info(f"[{empresa.name}] Starting invoice backfill for {start} to {end}...")
 
-    fetcher = build_invoice_fetcher(authenticate_user())
+    fetcher = build_invoice_fetcher(empresa)
     status_list = get_invoice_statuses(fetcher)
     first, last = start.strftime(FMT), end.strftime(FMT)
 
@@ -166,15 +173,18 @@ def run_invoice_backfill(start: date, end: date) -> None:
 
     all_records = merge_by_invoice(issued, paid)
     logger.info(f"Backfill summary: {len(issued)} issued | {len(paid)} paid | {len(all_records)} unique")
-    write_raw("invoices", INVOICE_ENDPOINT, all_records)
+    write_raw("invoices", INVOICE_ENDPOINT, all_records, empresa=empresa)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Extract invoices into raw.invoices.")
     parser.add_argument("--backfill", nargs=2, metavar=("START", "END"), type=date.fromisoformat,
                         help="re-extract invoices issued or paid between two ISO dates, inclusive")
+    parser.add_argument("--empresa", choices=KNOWN_EMPRESAS, default=COMPANY,
+                        help="which company's SGA to extract and whose raw dataset to land in")
     cli = parser.parse_args()
+    target = load_empresa(cli.empresa)
     if cli.backfill:
-        run_invoice_backfill(*cli.backfill)
+        run_invoice_backfill(target, *cli.backfill)
     else:
-        run_invoice_extraction()
+        run_invoice_extraction(target)

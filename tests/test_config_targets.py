@@ -1,6 +1,7 @@
 import pytest
 
 from infra.config import Config
+from tests.empresas import COMPANY_CTX
 
 BASE = {"SYSTEM_USER": "u", "SYSTEM_PASSWORD": "p", "API_BASE_URL": "https://x", "API_KEY": "k"}
 
@@ -9,6 +10,7 @@ BASE = {"SYSTEM_USER": "u", "SYSTEM_PASSWORD": "p", "API_BASE_URL": "https://x",
 def cfg(monkeypatch):
     for name, value in BASE.items():
         monkeypatch.setattr(Config, name, value)
+    monkeypatch.setattr(Config, "EMPRESAS", "company")
     for name in ("DB_NAME", "DB_USER", "DB_PASSWORD", "GCP_PROJECT"):
         monkeypatch.setattr(Config, name, None)
     return monkeypatch
@@ -55,6 +57,6 @@ def test_reconciliation_reads_the_fact_from_bigquery_when_dbt_builds_there(cfg):
     import extract.extract_invoice_lookups as lookups
 
     cfg.setattr(Config, "DBT_TARGET", "bq")
-    cfg.setattr(lookups, "_find_candidates_bigquery", lambda: {"10": "1"})
+    cfg.setattr(lookups, "_find_candidates_bigquery", lambda empresa: {"10": "1"})
     cfg.setattr(lookups, "get_db_engine", lambda: pytest.fail("must not touch PostgreSQL"))
-    assert lookups.find_candidates() == {"10": "1"}
+    assert lookups.find_candidates(COMPANY_CTX) == {"10": "1"}

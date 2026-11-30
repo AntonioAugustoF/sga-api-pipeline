@@ -2,7 +2,8 @@ import requests
 
 from infra.api_fetcher import APIFetcher, deduplicate_by_key
 from infra.authenticator import authenticate_user
-from infra.config import config
+from infra.config import COMPANY
+from infra.empresa import Empresa, load_empresa
 from infra.extraction_guard import assert_extraction_complete
 from infra.logger import get_logger
 from infra.raw_writer import write_raw
@@ -25,12 +26,12 @@ def extract_customers_by_status(status_code, fetcher: APIFetcher) -> list[dict]:
     return records
 
 
-def run_customer_extraction() -> None:
-    logger.info("Starting customer extraction pipeline...")
+def run_customer_extraction(empresa: Empresa) -> None:
+    logger.info(f"[{empresa.name}] Starting customer extraction pipeline...")
 
     try:
-        user_token = authenticate_user()
-        fetcher = APIFetcher(config.API_BASE_URL, user_token, page_size=1000, timeout=60)
+        user_token = authenticate_user(empresa.credentials)
+        fetcher = APIFetcher(empresa.credentials.base_url, user_token, page_size=1000, timeout=60)
 
         statuses_data = fetcher.fetch_all("/listar/situacao/todos")
 
@@ -59,12 +60,12 @@ def run_customer_extraction() -> None:
         unique_customers = deduplicate_by_key(all_records, "codigo_associado")
         logger.info(f"Total extracted: {len(all_records)} | Unique: {len(unique_customers)}")
 
-        write_raw("customers", "/listar/associado", unique_customers)
+        write_raw("customers", "/listar/associado", unique_customers, empresa=empresa)
 
     except Exception as e:
-        logger.error(f"Critical failure in the customer extraction pipeline: {e}")
+        logger.error(f"[{empresa.name}] Critical failure in the customer extraction pipeline: {e}")
         raise
 
 
 if __name__ == "__main__":
-    run_customer_extraction()
+    run_customer_extraction(load_empresa(COMPANY))

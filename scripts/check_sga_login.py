@@ -3,7 +3,8 @@
 Run inside the Cloud Run job image before anything else is migrated, to learn
 whether the source accepts requests from Google's egress addresses:
 
-    python -m scripts.check_sga_login
+    python -m scripts.check_sga_login            # Company
+    python -m scripts.check_sga_login guardian   # Guardian's credentials
 
 Exactly one request reaches the SGA API: the retry decorator on
 authenticate_user is bypassed on purpose, because five quick attempts from an
@@ -18,12 +19,11 @@ import requests
 
 from infra.alerts import _redact_pii
 from infra.authenticator import authenticate_user
-from infra.config import config
+from infra.config import COMPANY, KNOWN_EMPRESAS
+from infra.empresa import load_empresa
 from infra.logger import get_logger
 
 logger = get_logger(__name__)
-
-REQUIRED = ("API_BASE_URL", "API_KEY", "SYSTEM_USER", "SYSTEM_PASSWORD")
 
 # Best effort, for the record only: which public address the request left from.
 # Cloud Run's egress address is not fixed unless the job goes out through a
@@ -40,16 +40,22 @@ def _egress_ip() -> str:
         return f"unknown ({type(e).__name__})"
 
 
-def main() -> int:
-    missing = [name for name in REQUIRED if not getattr(config, name)]
-    if missing:
-        logger.error(f"Missing required environment variables: {', '.join(missing)}")
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    name = args[0].strip().lower() if args else COMPANY
+    if name not in KNOWN_EMPRESAS or len(args) > 1:
+        logger.error(f"Usage: python -m scripts.check_sga_login [{'|'.join(KNOWN_EMPRESAS)}]")
+        return 2
+    try:
+        empresa = load_empresa(name)
+    except RuntimeError as e:
+        logger.error(str(e))
         return 2
 
-    logger.info(f"Egress IP: {_egress_ip()}")
+    logger.info(f"Empresa: {empresa.name} | Egress IP: {_egress_ip()}")
 
     try:
-        authenticate_user.__wrapped__()
+        authenticate_user.__wrapped__(empresa.credentials)
     except requests.HTTPError as e:
         response = e.response
         status = response.status_code if response is not None else "?"
@@ -60,7 +66,7 @@ def main() -> int:
         logger.error(f"SGA login failed before a response: {type(e).__name__}: {e}")
         return 1
 
-    logger.info("SGA accepted the login from this environment.")
+    logger.info(f"SGA accepted {empresa.name}'s login from this environment.")
     return 0
 
 

@@ -4,18 +4,19 @@ from pathlib import Path
 import pytest
 
 from infra.raw_writer import KNOWN_ENTITIES, write_raw
+from tests.empresas import COMPANY_CTX
 
 
 def test_rejects_an_unknown_entity():
     """ The entity name is interpolated into the SQL, so the allowlist is a boundary."""
     with pytest.raises(ValueError, match="Unknown raw entity"):
-        write_raw("regionals; drop table dim_vehicles", "/x", [{"a": 1}])
+        write_raw("regionals; drop table dim_vehicles", "/x", [{"a": 1}], empresa=COMPANY_CTX)
 
 
 def test_rejects_empty_batch():
     """Zero records means a failed extraction, and must not land as a valid batch."""
     with pytest.raises(ValueError, match="empty batch"):
-        write_raw("regionals", "/listar/regional/ativo", [])
+        write_raw("regionals", "/listar/regional/ativo", [], empresa=COMPANY_CTX)
 
 
 def test_allowlist_matches_the_ddl():

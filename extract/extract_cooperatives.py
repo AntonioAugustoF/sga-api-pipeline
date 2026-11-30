@@ -1,6 +1,7 @@
 from infra.api_fetcher import APIFetcher, deduplicate_by_key
 from infra.authenticator import authenticate_user
-from infra.config import config
+from infra.config import COMPANY
+from infra.empresa import Empresa, load_empresa
 from infra.extraction_guard import assert_extraction_complete
 from infra.logger import get_logger
 from infra.raw_writer import write_raw
@@ -22,12 +23,12 @@ def extract_cooperatives_by_status(status_name: str, fetcher: APIFetcher) -> lis
     return records
 
 
-def run_cooperative_extraction() -> None:
-    logger.info("Starting cooperative extraction pipeline...")
+def run_cooperative_extraction(empresa: Empresa) -> None:
+    logger.info(f"[{empresa.name}] Starting cooperative extraction pipeline...")
 
     try:
-        user_token = authenticate_user()
-        fetcher = APIFetcher(config.API_BASE_URL, user_token)
+        user_token = authenticate_user(empresa.credentials)
+        fetcher = APIFetcher(empresa.credentials.base_url, user_token)
 
         all_records: list[dict] = []
         failures: dict[str, str] = {}
@@ -45,12 +46,12 @@ def run_cooperative_extraction() -> None:
         unique_cooperatives = deduplicate_by_key(all_records, "codigo_cooperativa")
         logger.info(f"Total extracted: {len(all_records)} | Unique: {len(unique_cooperatives)}")
 
-        write_raw("cooperatives", "/listar/cooperativa/ativo", unique_cooperatives)
+        write_raw("cooperatives", "/listar/cooperativa/ativo", unique_cooperatives, empresa=empresa)
 
     except Exception as e:
-        logger.error(f"Critical failure in the cooperative extraction pipeline: {e}")
+        logger.error(f"[{empresa.name}] Critical failure in the cooperative extraction pipeline: {e}")
         raise
 
 
 if __name__ == "__main__":
-    run_cooperative_extraction()
+    run_cooperative_extraction(load_empresa(COMPANY))

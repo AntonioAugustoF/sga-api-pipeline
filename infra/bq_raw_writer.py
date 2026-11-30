@@ -87,11 +87,18 @@ def _validated(name: str, value: str | None, pattern: re.Pattern[str]) -> str:
     return value
 
 
-def dataset_id() -> str:
-    """Fully qualified `project.dataset` of the raw layer, validated."""
+def dataset_id(dataset: str | None = None) -> str:
+    """Fully qualified `project.dataset` of a raw layer, validated.
+
+    ``dataset`` is one company's raw dataset (Empresa.raw_dataset); without it,
+    BQ_RAW_DATASET — Company's, which the backfill scripts still address.
+    """
     project = _validated("GCP_PROJECT", config.GCP_PROJECT, _PROJECT_RE)
-    dataset = _validated("BQ_RAW_DATASET", config.BQ_RAW_DATASET, _DATASET_RE)
-    return f"{project}.{dataset}"
+    if dataset is None:
+        name = _validated("BQ_RAW_DATASET", config.BQ_RAW_DATASET, _DATASET_RE)
+    else:
+        name = _validated("raw dataset", dataset, _DATASET_RE)
+    return f"{project}.{name}"
 
 
 @lru_cache(maxsize=1)
@@ -102,10 +109,9 @@ def get_bigquery_client() -> bigquery.Client:
     return bigquery.Client(project=project, location=location)
 
 
-def render_raw_schema_ddl() -> str:
+def render_raw_schema_ddl(dataset: str | None = None) -> str:
     """The versioned DDL with its placeholders replaced by validated config values."""
-    project = _validated("GCP_PROJECT", config.GCP_PROJECT, _PROJECT_RE)
-    dataset = _validated("BQ_RAW_DATASET", config.BQ_RAW_DATASET, _DATASET_RE)
+    project, dataset = dataset_id(dataset).rsplit(".", 1)
     location = _validated("BQ_LOCATION", config.BQ_LOCATION, _LOCATION_RE)
     return (
         DDL_PATH.read_text(encoding="utf-8")
@@ -115,11 +121,11 @@ def render_raw_schema_ddl() -> str:
     )
 
 
-def apply_raw_schema(client: bigquery.Client | None = None) -> None:
+def apply_raw_schema(client: bigquery.Client | None = None, dataset: str | None = None) -> None:
     """Creates the dataset and both tables if missing. Idempotent."""
     client = client or get_bigquery_client()
-    client.query(render_raw_schema_ddl()).result()
-    logger.info(f"BigQuery raw schema applied to {dataset_id()}.")
+    client.query(render_raw_schema_ddl(dataset)).result()
+    logger.info(f"BigQuery raw schema applied to {dataset_id(dataset)}.")
 
 
 def _create_stage(
@@ -143,17 +149,19 @@ def land_canonical_batch(
     endpoint: str,
     extracted_at: datetime,
     canonical: Sequence[tuple[str, str]],
+    dataset: str | None = None,
 ) -> None:
     """Lands one batch of already canonicalized (payload_hash, payload) pairs atomically.
 
     Shared by the live writer and the backfill, so both produce the same rows.
+    ``dataset`` is the company's raw dataset; see dataset_id for the default.
     """
     if not canonical:
         raise ValueError(f"Refusing to land an empty batch of {entity} in BigQuery.")
     if extracted_at.tzinfo is None:
         raise ValueError("extracted_at must be timezone-aware.")
 
-    target = dataset_id()
+    target = dataset_id(dataset)
     suffix = uuid.uuid4().hex
     stage_payloads = f"{target}._stage_{entity}_payloads_{suffix}"
     stage_batches = f"{target}._stage_{entity}_batches_{suffix}"
@@ -195,7 +203,7 @@ def land_canonical_batch(
                 logger.exception(f"Could not drop stage table {stage}; it expires in {STAGE_EXPIRATION}.")
 
     logger.info(
-        f"bigquery raw {entity}: {len(canonical)} records ({len(distinct)} distinct in batch) "
+        f"bigquery {target} {entity}: {len(canonical)} records ({len(distinct)} distinct in batch) "
         f"landed at {extracted_at.isoformat()}."
     )
 
@@ -205,9 +213,14 @@ def write_raw_bigquery(
     endpoint: str,
     records: list[dict],
     extracted_at: datetime,
+    *,
+    dataset: str,
     client: bigquery.Client | None = None,
 ) -> None:
-    """Appends one extraction batch to the deduplicated BigQuery raw layer."""
+    """Appends one extraction batch to one company's deduplicated BigQuery raw layer.
+
+    ``dataset`` is required: a batch must never fall back to another company's raw.
+    """
     validate_batch(entity, records)
     land_canonical_batch(
         client or get_bigquery_client(),
@@ -215,4 +228,5 @@ def write_raw_bigquery(
         endpoint,
         extracted_at,
         [canonicalize(record) for record in records],
+        dataset=dataset,
     )

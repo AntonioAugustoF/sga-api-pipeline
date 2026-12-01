@@ -6,16 +6,19 @@
   companies the test returns rows for all of them, so the limit is the sum of
   the enabled companies' baselines.
 
-  PROVISIONAL: guardian's baselines copy company's until its first real
-  extraction; recalibrate them from that run (the test output lists the rows
-  per empresa).
+  guardian's baselines come from its first scheduled run (2026-12-01): 7
+  customers with impossible dates, no inferred cooperative, no orphan vehicle,
+  no open invoice missing from the delinquency batch. open_invoices keeps a
+  margin instead of 0: the count moves with invoices paid or cancelled between
+  the two extractions, and the invoice lookups re-read at most 150 a night, so
+  a ceiling below that is still caught up within a night or two.
 -#}
 {% macro known_issue_limit(name) %}
     {%- set baselines = {
-        'customer_dates':        {'company': 30,   'guardian': 30},
-        'inferred_cooperatives': {'company': 2,    'guardian': 2},
-        'orphan_vehicles':       {'company': 1,    'guardian': 1},
-        'open_invoices':         {'company': 1500, 'guardian': 1500},
+        'customer_dates':        {'company': 30,   'guardian': 7},
+        'inferred_cooperatives': {'company': 2,    'guardian': 0},
+        'orphan_vehicles':       {'company': 1,    'guardian': 0},
+        'open_invoices':         {'company': 1500, 'guardian': 100},
     } -%}
     {%- if name not in baselines -%}
         {{ exceptions.raise_compiler_error("known_issue_limit: unknown name '" ~ name ~ "'") }}

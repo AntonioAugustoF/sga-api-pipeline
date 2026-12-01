@@ -7,6 +7,9 @@
 -- bridge has accumulated. Seeded by
 -- sql/migrations/003_transplant_bridge_invoices_vehicles.sql.
 --
+-- A merge alone never drops a vehicle taken off an invoice; the pre-hook
+-- delete_stale_bridge_links does (macros/stale_rows.sql).
+--
 -- NEVER run with --full-refresh against the real warehouse.
 {{
     config(
@@ -15,43 +18,15 @@
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
-        pre_hook = ["{{ assert_empresa_populated() }}"],
+        pre_hook = ["{{ assert_empresa_populated() }}", "{{ delete_stale_bridge_links() }}"],
         cluster_by = (['codigo_boleto'] if target.type == 'bigquery' else none),
     )
 }}
 
-with invoices as (
+-- depends_on: {{ ref('int_invoices_latest') }}
+with deduped as (
 
-    select empresa, codigo_boleto, valor_boleto, veiculo, _extracted_at
-    -- The listing plus the open invoices it did not bring; see int_invoices_latest.
-    from {{ ref('int_invoices_latest') }}
-
-), exploded as (
-
-    -- stg_sga__invoices serialises the vehicle list for relational storage;
-    -- this is where it is taken apart again. An invoice with no vehicles
-    -- contributes no rows, matching the dropna in the pandas version.
-    select
-        i.empresa,
-        i.codigo_boleto,
-        {% if target.type == 'bigquery' %}codigo_veiculo{% else %}v.codigo_veiculo{% endif %},
-        i.valor_boleto,
-        i._extracted_at
-    from invoices i
-    {% if target.type == 'bigquery' -%}
-    cross join unnest(split(i.veiculo, ',')) as codigo_veiculo
-    {%- else -%}
-    cross join lateral unnest(string_to_array(i.veiculo, ',')) as v(codigo_veiculo)
-    {%- endif %}
-    where i.veiculo is not null
-      and i.veiculo <> ''
-
-), deduped as (
-
-    -- drop_duplicates on (boleto, veiculo): the same vehicle listed twice on one
-    -- invoice must not halve everyone's share.
-    select distinct empresa, codigo_boleto, codigo_veiculo, valor_boleto, _extracted_at
-    from exploded
+    select * from {{ ref('int_invoice_vehicles') }}
 
 )
 

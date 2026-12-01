@@ -7,6 +7,10 @@
 -- holds 38 daily snapshots going back to 2026-07-01; raw.delinquency only
 -- starts on 2026-08-18, so those earlier days cannot be rebuilt from source.
 --
+-- A second run on the same day replaces that day's photograph instead of
+-- adding to it: the pre-hook delete_closed_from_todays_photo removes what the
+-- later batch no longer lists as open (macros/stale_rows.sql).
+--
 -- NEVER run with --full-refresh against the real warehouse.
 {{
     config(
@@ -15,7 +19,7 @@
         incremental_strategy = 'merge',
         merge_exclude_columns = ['criado_em'],
         on_schema_change = 'fail',
-        pre_hook = ["{{ assert_empresa_populated() }}"],
+        pre_hook = ["{{ assert_empresa_populated() }}", "{{ delete_closed_from_todays_photo() }}"],
         post_hook = ["{{ backfill_sk_customer('data_emissao') }}"],
         partition_by = ({'field': 'dt_referencia', 'data_type': 'date'} if target.type == 'bigquery' else none),
         cluster_by = (['codigo_boleto'] if target.type == 'bigquery' else none),

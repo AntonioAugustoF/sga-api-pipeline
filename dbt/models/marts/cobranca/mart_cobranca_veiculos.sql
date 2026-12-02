@@ -8,7 +8,7 @@
 select
     v.empresa,
     v.codigo_veiculo,
-    v.placa,
+    upper(v.placa) as placa,  -- staging lowercases; the hub and the SGA use capitals
     v.codigo_associado,
     v.codigo_voluntario,
     v.codigo_regional,

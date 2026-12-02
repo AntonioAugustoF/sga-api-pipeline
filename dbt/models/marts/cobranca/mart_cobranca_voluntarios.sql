@@ -5,7 +5,9 @@
 select
     empresa,
     codigo_voluntario,
-    nome,
-    situacao,
+    -- Staging lowercases every string; the spreadsheets print the name as the
+    -- SGA does, in capitals (2026-12-01: 563 of 578 names matched once upper-cased).
+    upper(nome) as nome,
+    upper(situacao) as situacao,
     {{ dbt.current_timestamp() }} as criado_em
 from {{ ref('dim_volunteers') }}

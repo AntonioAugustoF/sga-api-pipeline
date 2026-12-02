@@ -30,7 +30,7 @@ with boletos as (
 
 ), volunteers as (
 
-    select empresa, codigo_voluntario, nome as nome_voluntario
+    select empresa, codigo_voluntario, upper(nome) as nome_voluntario
     from {{ ref('dim_volunteers') }}
 
 )

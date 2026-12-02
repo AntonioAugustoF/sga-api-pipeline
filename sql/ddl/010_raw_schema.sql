@@ -76,6 +76,15 @@ CREATE TABLE IF NOT EXISTS raw.invoice_lookups (
     payload       jsonb       NOT NULL
 );
 
+-- One row per invoice from /listar/boleto-associado/periodo, with its vehicles
+-- and the per-vehicle values the SGA invoice report shows. See
+-- extract/extract_invoice_vehicles.py. Contact and payment-link fields dropped.
+CREATE TABLE IF NOT EXISTS raw.invoice_vehicles (
+    _extracted_at timestamptz NOT NULL,
+    _endpoint     text        NOT NULL,
+    payload       jsonb       NOT NULL
+);
+
 
 CREATE INDEX IF NOT EXISTS ix_raw_regionals_extracted_at        ON raw.regionals         (_extracted_at DESC);
 CREATE INDEX IF NOT EXISTS ix_raw_cooperatives_extracted_at     ON raw.cooperatives      (_extracted_at DESC);
@@ -87,3 +96,4 @@ CREATE INDEX IF NOT EXISTS ix_raw_invoices_extracted_at         ON raw.invoices 
 CREATE INDEX IF NOT EXISTS ix_raw_invoice_statuses_extracted_at ON raw.invoice_statuses  (_extracted_at DESC);
 CREATE INDEX IF NOT EXISTS ix_raw_delinquency_extracted_at      ON raw.delinquency       (_extracted_at DESC);
 CREATE INDEX IF NOT EXISTS ix_raw_invoice_lookups_extracted_at  ON raw.invoice_lookups   (_extracted_at DESC);
+CREATE INDEX IF NOT EXISTS ix_raw_invoice_vehicles_extracted_at ON raw.invoice_vehicles  (_extracted_at DESC);

@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: mart_cobranca_boletos
+    description: >
+      Input of the cobrança spreadsheets: every invoice of the latest
+      /listar/boleto-associado/periodo batch (due date today-180..today+45,
+      plus payments of the last 7 days), one row per vehicle, with the SGA
+      report's per-vehicle value. Read by controladoria-hub in place of its
+      own boleto_foto.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'nosso_numero', 'codigo_veiculo']
+    columns:
+      - name: empresa
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['company', 'guardian']
+      - name: nosso_numero
+        tests: [not_null]
+      - name: situacao_boleto
+        tests: [not_null]
+      - name: data_vencimento_original
+        tests: [not_null]
+      - name: valor_veiculo
+        description: >
+          total_taxas_produtos, the "Valor por Veículo" of the SGA invoice
+          report. Null only on an invoice without vehicles (codigo_veiculo '0').

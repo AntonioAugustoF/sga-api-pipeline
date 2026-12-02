@@ -43,5 +43,7 @@ def test_every_nightly_raw_entity_is_watched():
     from orchestrators.run_pipeline import INDEPENDENT_EXTRACTIONS
 
     watched = {t.removeprefix("raw.") for t in MONITORED_TABLES if t.startswith("raw.")}
-    expected = (set(INDEPENDENT_EXTRACTIONS) - {"statuses"}) | {"statuses", "invoice_statuses"}
+    # invoice_vehicles only ever lands in BigQuery (it came after the cutover), and
+    # this check reads the PostgreSQL raw layer, where it would always look stale.
+    expected = (set(INDEPENDENT_EXTRACTIONS) - {"statuses", "invoice_vehicles"}) | {"statuses", "invoice_statuses"}
     assert watched == expected

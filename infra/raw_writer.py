@@ -28,6 +28,7 @@ KNOWN_ENTITIES = frozenset(
         "invoice_statuses",
         "delinquency",
         "invoice_lookups",
+        "invoice_vehicles",
     }
 )
 

@@ -57,6 +57,11 @@ sources:
           batch on nights with something to reconcile, hence no freshness.
         freshness: null
         config: {enabled: "{{ target.type == 'postgres' }}"}
+      - name: invoice_vehicles
+        description: >
+          Invoices from /listar/boleto-associado/periodo with their vehicles
+          and per-vehicle values (extract/extract_invoice_vehicles.py).
+        config: {enabled: "{{ target.type == 'postgres' }}"}
 
       # BigQuery layout ------------------------------------------------------
       - name: payloads

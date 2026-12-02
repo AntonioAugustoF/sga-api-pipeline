@@ -36,6 +36,7 @@ from extract.extract_cooperatives import run_cooperative_extraction
 from extract.extract_customers import run_customer_extraction
 from extract.extract_delinquency import run_delinquency_extraction
 from extract.extract_invoice_lookups import run_invoice_lookup_extraction
+from extract.extract_invoice_vehicles import run_invoice_vehicle_extraction
 from extract.extract_invoices import run_invoice_extraction
 from extract.extract_regionals import run_regional_extraction
 from extract.extract_statuses import run_status_extraction
@@ -61,8 +62,27 @@ INDEPENDENT_EXTRACTIONS: dict[str, Callable[[Empresa], None]] = {
     "customers": run_customer_extraction,
     "vehicles": run_vehicle_extraction,
     "invoices": run_invoice_extraction,
+    "invoice_vehicles": run_invoice_vehicle_extraction,
     "delinquency": run_delinquency_extraction,
 }
+
+# The morning run (RUN_MODE=morning, 09:30): what the cobrança spreadsheets read,
+# refreshed after the SGA's 08:00 collection manager and the morning bank return.
+# Invoices and their vehicles, the open list, and the vehicle and customer
+# situations; volunteers for the names. Cooperatives and regionals keep the
+# night's batch. No invoice lookups: the night reconciles them.
+MORNING_EXTRACTIONS = (
+    "statuses",
+    "volunteers",
+    "customers",
+    "vehicles",
+    "invoices",
+    "delinquency",
+    "invoice_vehicles",
+)
+# The daily delinquency photograph stays the night's: its history is a series
+# of 04:00 pictures, and a 09:30 one would break the series.
+MORNING_DBT_EXCLUDE = ("fact_delinquency_snapshot",)
 
 # Step-level retry on top of the per-request retry in infra/retry.py: that one
 # absorbs a dropped connection, this one a longer outage of the source. A retry
@@ -133,6 +153,19 @@ class PipelineSteps:
     invoice_lookups_enabled: Callable[[], bool] = config.invoice_lookups_enabled
     # Called after validate_config, so a missing credential is reported by name first.
     empresas: Callable[[], list[Empresa]] = configured_empresas
+
+    @classmethod
+    def for_mode(cls, mode: str) -> "PipelineSteps":
+        """The real steps of a nightly or a morning run."""
+        if mode == "nightly":
+            return cls()
+        if mode == "morning":
+            return cls(
+                extractions={name: INDEPENDENT_EXTRACTIONS[name] for name in MORNING_EXTRACTIONS},
+                dbt_build=partial(run_dbt_build, exclude=MORNING_DBT_EXCLUDE),
+                invoice_lookups_enabled=lambda: False,
+            )
+        raise ValueError(f"Unknown run mode {mode!r}.")
 
 
 def step_name(empresa: Empresa, step: str) -> str:
@@ -357,7 +390,7 @@ def main(
 
     try:
         settings = settings or RunSettings.from_env()
-        steps = steps or PipelineSteps()
+        steps = steps or PipelineSteps.for_mode(config.run_mode())
     except Exception as e:
         _fail(f"Invalid run configuration: {type(e).__name__}: {e}")
         return EXIT_FAILED

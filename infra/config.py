@@ -105,6 +105,9 @@ class Config:
     # por padrão. Desligada no notebook durante a execução em paralelo com a
     # nuvem, para que só um dos dois some chamadas individuais à API.
     INVOICE_LOOKUPS_ENABLED = _env("INVOICE_LOOKUPS_ENABLED")
+    # nightly (default): everything. morning: the short run for the cobrança
+    # spreadsheets; see orchestrators/run_pipeline.py.
+    RUN_MODE = _env("RUN_MODE")
 
     REQUIRED_VARS: ClassVar[list[str]] = [
         "SYSTEM_USER", "SYSTEM_PASSWORD",
@@ -183,6 +186,16 @@ class Config:
         raise RuntimeError(
             f"INVOICE_LOOKUPS_ENABLED must be 'true' or 'false', got {cls.INVOICE_LOOKUPS_ENABLED!r}."
         )
+
+    @classmethod
+    def run_mode(cls) -> str:
+        """'nightly' unless RUN_MODE says 'morning'. Anything else raises, so a typo never runs the wrong mode."""
+        value = (cls.RUN_MODE or "").strip().lower()
+        if value in ("", "nightly"):
+            return "nightly"
+        if value == "morning":
+            return "morning"
+        raise RuntimeError(f"RUN_MODE must be 'nightly' or 'morning', got {cls.RUN_MODE!r}.")
 
     @classmethod
     def validate(cls) -> None:

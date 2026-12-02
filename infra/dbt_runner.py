@@ -40,7 +40,7 @@ class DbtBuildError(RuntimeError):
     """Raised when dbt build finishes with a failing node."""
 
 
-def run_dbt_build() -> None:
+def run_dbt_build(exclude: tuple[str, ...] = ()) -> None:
     """Builds every dbt node and raises if any of them fails.
 
     A failure here stops the flow on purpose, tests included. A failing
@@ -54,16 +54,13 @@ def run_dbt_build() -> None:
     orphan vehicle, the two inferred cooperatives, and the thirty customers whose
     birth dates are impossible.
     """
-    logger.info("Running dbt build...")
+    logger.info("Running dbt build..." + (f" (excluding {', '.join(exclude)})" if exclude else ""))
 
     project_dir, profiles_dir = _dbt_dirs()
-    result = dbtRunner().invoke(
-        [
-            "build",
-            "--project-dir", project_dir,
-            "--profiles-dir", profiles_dir,
-        ]
-    )
+    args = ["build", "--project-dir", project_dir, "--profiles-dir", profiles_dir]
+    if exclude:
+        args += ["--exclude", *exclude]
+    result = dbtRunner().invoke(args)
 
     if not result.success:
         if result.exception is not None:

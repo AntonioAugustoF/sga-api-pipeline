@@ -29,3 +29,22 @@ models:
         description: >
           total_taxas_produtos, the "Valor por Veículo" of the SGA invoice
           report. Null only on an invoice without vehicles (codigo_veiculo '0').
+
+  - name: mart_cobranca_veiculos
+    description: >
+      Current record of every vehicle (dim_vehicles, vigente), reduced to what
+      controladoria-hub's hub.veiculo needs for the cobrança spreadsheets.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_veiculo']
+    columns:
+      - name: codigo_situacao
+        tests: [not_null]
+
+  - name: mart_cobranca_voluntarios
+    description: Volunteer names for controladoria-hub's hub.voluntario.
+    data_tests:
+      - unique_combination:
+          arguments:
+            combination: ['empresa', 'codigo_voluntario']

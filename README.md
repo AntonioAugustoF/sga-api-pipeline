@@ -1,4 +1,4 @@
-# Data Engineering Project - SGA API Pipeline
+# SGA API Pipeline: a production ELT data warehouse
 
 [![CI](https://github.com/AntonioAugustof/sga-api-pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/AntonioAugustof/sga-api-pipeline/actions/workflows/tests.yml)
 ![License](https://img.shields.io/badge/License-MIT-green)
@@ -13,9 +13,42 @@
 
 This repository contains the implementation of an ELT data pipeline (SGA API Pipeline): Python lands the SGA API in PostgreSQL, dbt builds the warehouse from what landed, and Power BI reads the result. Every transformation is versioned SQL, and every guarantee the warehouse depends on is a test that runs against real rows every night.
 
-The pipeline architecture is built using modular Python scripts and industry-standard practices for clean, scalable data engineering.
+## Impact
 
-Access structured and cleaned data ready for consumption. 💪
+This is not a tutorial project: it runs every day for a real business and its data
+is used by people who make decisions with it.
+
+- **Saves ~4 person-hours every day.** The reports used to be updated by hand: two
+  people spent about 2 hours a day pulling data out of the SGA system and fixing it in
+  spreadsheets. That moved to browser automation (Playwright) and then to this pipeline,
+  which refreshes the warehouse daily with no manual step: roughly 80 hours of manual
+  work saved per month.
+- **Used for decisions.** Managers and executives follow the business through the
+  Power BI dashboards built on these marts, and the collections team works every
+  morning from worksheets generated from them.
+- **Keeps history the source cannot.** The API only answers about the present.
+  Incremental facts and SCD2 snapshots preserve how invoices, customers and vehicles
+  changed over time, which makes point-in-time delinquency analysis possible.
+- **Trustworthy by default.** Tests run against real rows on every run, CI runs on
+  every push, a freshness check catches a pipeline that silently stopped, and
+  failures alert the owner instead of waiting for someone to notice.
+- **Safe with a fragile source.** Extraction is paginated, retried with backoff and
+  deliberately sequential, because bursts of requests get the API token blocked.
+- **Scale.** Tens of thousands of invoices and about 20k vehicles across two
+  companies. A multi-company version of this pipeline runs in production on Google
+  Cloud (BigQuery + Cloud Run jobs, every day); this branch documents the PostgreSQL +
+  Prefect design it grew from.
+
+### At a glance
+
+| | |
+|---|---|
+| **Pattern** | ELT: Python extracts, SQL (dbt) transforms inside the warehouse |
+| **Stack** | Python 3.13 · dbt · PostgreSQL · SQLAlchemy · Prefect · Docker · GitHub Actions · Power BI |
+| **Model** | staging → intermediate → marts (star schema: facts, dimensions, bridge), SCD2 snapshots |
+| **Quality** | pytest suite, dbt tests, CI on every push, freshness check, failure alerts |
+| **Consumers** | Managers and executives (Power BI, [sga-bi-dashboards](https://github.com/AntonioAugustoF/sga-bi-dashboards)), collections team (daily worksheets) |
+| **Time saved** | ~2 h/day × 2 people of manual updates → fully automated |
 
 ---
 
@@ -74,6 +107,7 @@ snapshots are incremental rather than recreated, and why the backup matters.
 
 ## Table of Contents
 
+- [Impact](#impact)
 - [Architecture Overview](#architecture-overview)
 - [Architecture & Folder Structure](#architecture--folder-structure)
 - [How It Works](#how-it-works)
@@ -390,7 +424,7 @@ in one day, and the warehouse will record the second observation as a new SCD2
 version. That is correct behaviour, but it is worth knowing before it surprises
 you.
 
-### THe known-orphan threshold
+### The known-orphan threshold
 
 `assert_no_orphan_vehicles_in_bridge` is configured with `error_if: '>1'`.
 One vehicle (`3738`) is billed by an invoice but has no current row in

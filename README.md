@@ -18,11 +18,14 @@ This repository contains the implementation of an ELT data pipeline (SGA API Pip
 This is not a tutorial project: it runs every day for a real business and its data
 is used by people who make decisions with it.
 
-- **Replaced manual exports.** Reports used to start with someone pulling data out of
-  the SGA system by hand and fixing it in spreadsheets. Now the warehouse refreshes on
-  a schedule, with no manual step.
-- **Feeds daily operations.** The marts drive the finance team's Power BI dashboards
-  and the daily collections (delinquency) worksheets the team works from every morning.
+- **Saves ~4 person-hours every day.** The reports used to be updated by hand: two
+  people spent about 2 hours a day pulling data out of the SGA system and fixing it in
+  spreadsheets. That moved to browser automation (Playwright) and then to this pipeline,
+  which refreshes the warehouse daily with no manual step: roughly 80 hours of manual
+  work saved per month.
+- **Used for decisions.** Managers and executives follow the business through the
+  Power BI dashboards built on these marts, and the collections team works every
+  morning from worksheets generated from them.
 - **Keeps history the source cannot.** The API only answers about the present.
   Incremental facts and SCD2 snapshots preserve how invoices, customers and vehicles
   changed over time, which makes point-in-time delinquency analysis possible.
@@ -33,7 +36,7 @@ is used by people who make decisions with it.
   deliberately sequential, because bursts of requests get the API token blocked.
 - **Scale.** Tens of thousands of invoices and about 20k vehicles across two
   companies. A multi-company version of this pipeline runs in production on Google
-  Cloud (BigQuery + Cloud Run, twice a day); this branch documents the PostgreSQL +
+  Cloud (BigQuery + Cloud Run jobs, every day); this branch documents the PostgreSQL +
   Prefect design it grew from.
 
 ### At a glance
@@ -44,7 +47,8 @@ is used by people who make decisions with it.
 | **Stack** | Python 3.13 · dbt · PostgreSQL · SQLAlchemy · Prefect · Docker · GitHub Actions · Power BI |
 | **Model** | staging → intermediate → marts (star schema: facts, dimensions, bridge), SCD2 snapshots |
 | **Quality** | pytest suite, dbt tests, CI on every push, freshness check, failure alerts |
-| **Consumers** | Power BI dashboards ([sga-bi-dashboards](https://github.com/AntonioAugustoF/sga-bi-dashboards)), daily collections worksheets |
+| **Consumers** | Managers and executives (Power BI, [sga-bi-dashboards](https://github.com/AntonioAugustoF/sga-bi-dashboards)), collections team (daily worksheets) |
+| **Time saved** | ~2 h/day × 2 people of manual updates → fully automated |
 
 ---
 
